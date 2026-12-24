@@ -1,0 +1,15 @@
+[project]
+name = "trumpetfish"
+version = "0.1.0"
+description = "Camera document scanner with local layout-preserving OCR"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "mlx-vlm>=0.8.6",
+    "onnxruntime>=1.32.0",
+    "opencv-python>=5.1.0",
+    "pillow>=13.0.0",
+    "huggingface-hub>=2.8.0",
+]
+
+[tool.uv]
+package = false
