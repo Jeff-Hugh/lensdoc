@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Trumpetfish 文档扫描</title>
+<style>
+  :root { --bg:#111418; --panel:#1a1f26; --line:#2c343f; --text:#e6edf3; --muted:#8b98a9; --ok:#39d98a; --warn:#ffb020; --bad:#ff5d5d; --accent:#4c9aff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font: 14px/1.5 -apple-system, "PingFang SC", sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; font-weight:600; }
+  .grow { flex:1; }
+  main { display:grid; grid-template-columns: 1fr 380px; gap:14px; padding:14px; height: calc(100vh - 52px); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .preview { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; background:#000; border-radius:8px; overflow:hidden; }
+  .preview img { max-width:100%; max-height:100%; object-fit:contain; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 10px; }
+  .chip { padding:3px 9px; border-radius:999px; background:#232a33; color:var(--muted); font-size:12px; }
+  .chip.ok { color:#0b1a12; background:var(--ok); }
+  .chip.warn { color:#2a1c00; background:var(--warn); }
+  .chip.bad { color:#2a0000; background:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button, select { background:#232a33; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#04101f; border-color:var(--accent); font-weight:600; }
+  button.on { background:var(--ok); color:#04140b; border-color:var(--ok); font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .pages { flex:1; overflow:auto; display:grid; grid-template-columns: repeat(2, 1fr); gap:10px; align-content:start; margin-top:10px; }
+  .thumb { background:#12161b; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .thumb img { width:100%; display:block; aspect-ratio: 3/4; object-fit:cover; background:#fff; }
+  .thumb .meta { padding:6px 8px; font-size:11px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+  .thumb .meta button { padding:2px 6px; font-size:11px; }
+  .hint { color:var(--muted); font-size:12px; }
+  .err { color:var(--bad); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🐟 Trumpetfish 文档扫描</h1>
+  <select id="device"></select>
+  <button id="refreshDevices" title="刷新设备">↻</button>
+  <div class="grow"></div>
+  <span class="hint" id="autoInfo"></span>
+</header>
+<main>
+  <section class="card">
+    <div class="preview"><img id="stream" alt="摄像头预览"></div>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <button class="primary" id="capture">拍照 <span class="hint">(C)</span></button>
+      <button id="autoBtn">自动连拍</button>
+      <div class="grow"></div>
+      <span class="err" id="err"></span>
+    </div>
+  </section>
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <strong>已拍页面 <span id="count">0</span></strong>
+      <span class="hint">翻拍/连拍后可在这里删除或调整顺序</span>
+    </div>
+    <div class="pages" id="pages"></div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let autoEnabled = false;
+let lastCount = -1;
+
+async function j(url, opt) {
+  const r = await fetch(url, opt);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function fmt(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString('zh-CN', {hour12: false});
+}
+async function loadDevices() {
+  const ds = await j('/api/devices');
+  const sel = $('#device');
+  const cur = sel.value;
+  sel.innerHTML = ds.map(d => `<option value="${d.index}">[${d.index}] ${d.name}</option>`).join('');
+  if (cur) sel.value = cur;
+}
+async function loadPages() {
+  const ps = await j('/api/pages');
+  $('#count').textContent = ps.length;
+  if (ps.length === lastCount) return;
+  lastCount = ps.length;
+  $('#pages').innerHTML = ps.map((p, i) => `
+    <div class="thumb">
+      <a href="/api/pages/${p.id}/image" target="_blank"><img src="/api/pages/${p.id}/image?t=${Date.now()}" loading="lazy"></a>
+      <div class="meta">
+        <span>#${i + 1} · ${fmt(p.created)}${p.info?.auto ? ' · 自动' : ''}</span>
+        <span>
+          <button onclick="rotate('${p.id}')">↻</button>
+          <button onclick="reorder(${i}, -1)" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button onclick="reorder(${i}, 1)" ${i === ps.length - 1 ? 'disabled' : ''}>↓</button>
+          <button onclick="del('${p.id}')">✕</button>
+        </span>
+      </div>
+    </div>`).join('');
+}
+window.del = async (id) => { await j(`/api/pages/${id}`, {method: 'DELETE'}); lastCount = -1; loadPages(); poll(); };
+window.rotate = async (id) => { await j(`/api/pages/${id}/rotate`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({angle: 90})}); lastCount = -1; loadPages(); };
+window.reorder = async (i, delta) => {
+  const ps = await j('/api/pages');
+  const j2 = i + delta;
+  if (j2 < 0 || j2 >= ps.length) return;
+  [ps[i], ps[j2]] = [ps[j2], ps[i]];
+  await j('/api/pages/reorder', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: ps.map(p => p.id)})});
+  lastCount = -1; loadPages();
+};
+async function poll() {
+  try {
+    const s = await j('/api/status');
+    if (s.device_index !== null && document.querySelector('#device').value === '') loadDevices().then(() => { if (s.device_index !== null) $('#device').value = s.device_index; });
+    autoEnabled = s.auto_enabled;
+    $('#autoBtn').textContent = autoEnabled ? '自动连拍：开' : '自动连拍';
+    $('#autoBtn').classList.toggle('on', autoEnabled);
+    $('#autoInfo').textContent = autoEnabled ? (s.auto_armed ? '搜索页面中…' : '已拍，等待翻页/移走') : '';
+    const chips = [];
+    const a = s.analysis;
+    if (!s.camera_running) chips.push(['摄像头未运行', 'bad']);
+    if (a) {
+      chips.push([a.doc_present ? '已检测到文档' : '未检测到文档', a.doc_present ? 'ok' : 'warn']);
+      chips.push([`覆盖率 ${Math.round(a.coverage * 100)}%`, a.coverage >= 0.25 ? 'ok' : 'warn']);
+      chips.push([`清晰度 ${Math.round(a.metrics.sharpness)}`, a.metrics.sharpness >= 60 ? 'ok' : 'bad']);
+      chips.push([`亮度 ${Math.round(a.metrics.brightness)}`, (a.metrics.brightness > 45 && a.metrics.brightness < 235) ? 'ok' : 'warn']);
+      chips.push([`过曝 ${(a.metrics.overexposed * 100).toFixed(1)}%`, a.metrics.overexposed <= 0.06 ? 'ok' : 'bad']);
+      chips.push([a.ok ? '可拍摄 ✓' : '不可拍摄：' + a.reasons.join(', '), a.ok ? 'ok' : 'bad']);
+    }
+    $('#chips').innerHTML = chips.map(([t, c]) => `<span class="chip ${c}">${t}</span>`).join('');
+    if (s.error) $('#err').textContent = s.error;
+    await loadPages();
+  } catch (e) { $('#err').textContent = String(e); }
+}
+$('#capture').onclick = async () => {
+  $('#capture').disabled = true;
+  try {
+    await j('/api/capture', {method: 'POST'});
+    lastCount = -1; await loadPages();
+  } catch (e) { $('#err').textContent = String(e); }
+  $('#capture').disabled = false;
+};
+$('#autoBtn').onclick = async () => {
+  await j('/api/auto', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({enabled: !autoEnabled})});
+  poll();
+};
+$('#device').onchange = async (e) => {
+  $('#err').textContent = '切换摄像头…';
+  try {
+    await j('/api/device', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({index: Number(e.target.value)})});
+    $('#err').textContent = '';
+    $('#stream').src = '/api/stream?t=' + Date.now();
+  } catch (err) { $('#err').textContent = String(err); }
+};
+$('#refreshDevices').onclick = loadDevices;
+document.addEventListener('keydown', (e) => { if (e.key === 'c' || e.key === 'C') $('#capture').click(); });
+$('#stream').src = '/api/stream';
+loadDevices().then(poll);
+setInterval(poll, 700);
+</script>
+</body>
+</html>
