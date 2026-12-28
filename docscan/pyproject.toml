@@ -5,6 +5,9 @@ description = "Document OCR/parse standalone app: PDF & images -> Markdown / DOC
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "mineru>=4.0,<5",
+    "pypandoc>=1.17",
+    "pypdf>=5",
+    "pillow>=10",
 ]
 
 [tool.uv]

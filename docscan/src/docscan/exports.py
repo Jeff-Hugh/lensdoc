@@ -1,0 +1,102 @@
+"""导出层：Markdown / DOCX / LaTeX（基于 pandoc）。"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+from PIL import Image
+
+_ROOT = Path(__file__).resolve().parents[2]
+_BUNDLED_PANDOC = _ROOT / "bin" / "pandoc"
+if _BUNDLED_PANDOC.exists() and os.access(_BUNDLED_PANDOC, os.X_OK):
+    os.environ.setdefault("PYPANDOC_PANDOC", str(_BUNDLED_PANDOC))
+
+_MD_IMG_RE = re.compile(r"(images/[^)\s\"']+)\.webp")
+
+
+def _md_with_png_links(doc_dir: Path) -> str:
+    text = (doc_dir / "markdown.md").read_text(encoding="utf-8")
+    return _MD_IMG_RE.sub(r"\1.png", text)
+
+
+def ensure_export_images(doc_dir: Path, images_dir: Path) -> None:
+    """把 MinerU 的 images/ 转存到导出目录（webp → png，其余原样复制）。"""
+    src = doc_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        return
+    for f in src.iterdir():
+        if not f.is_file():
+            continue
+        if f.suffix.lower() == ".webp":
+            png = images_dir / (f.stem + ".png")
+            if not png.exists():
+                Image.open(f).convert("RGBA").save(png)
+        else:
+            target = images_dir / f.name
+            if not target.exists():
+                shutil.copy2(f, target)
+
+
+def ensure_markdown(doc_dir: Path, md_path: Path) -> Path:
+    """写出带 png 图片链接的 markdown（并确保同级 images/ 存在）。"""
+    md_path = Path(md_path)
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_export_images(doc_dir, md_path.parent / "images")
+    md_path.write_text(_md_with_png_links(doc_dir), encoding="utf-8")
+    return md_path
+
+
+def export_markdown(doc_dir: Path, out_file: Path) -> Path:
+    """导出 Markdown（图片为 png，位于同级 images/）+ 打包 zip。返回 zip 路径。"""
+    out_file = Path(out_file)
+    md = ensure_markdown(doc_dir, out_file)
+    zip_path = out_file.with_suffix(".md_assets.zip")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(md, md.name)
+        images = md.parent / "images"
+        if images.exists():
+            for f in images.rglob("*"):
+                if f.is_file():
+                    z.write(f, f.relative_to(md.parent))
+    return zip_path
+
+
+def export_docx(doc_dir: Path, out_file: Path, reference_doc: Path | None = None) -> Path:
+    import pypandoc
+
+    out_file = Path(out_file)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    md = ensure_markdown(doc_dir, out_file.with_suffix(".md"))
+    extra = [
+        "-f", "markdown+tex_math_dollars+pipe_tables+raw_html+implicit_figures",
+        "--resource-path", str(md.parent),
+    ]
+    if reference_doc and Path(reference_doc).exists():
+        extra += ["--reference-doc", str(reference_doc)]
+    pypandoc.convert_file(str(md), "docx", outputfile=str(out_file), extra_args=extra)
+    return out_file
+
+
+def export_latex(doc_dir: Path, out_file: Path) -> Path:
+    import pypandoc
+
+    out_file = Path(out_file)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    md = ensure_markdown(doc_dir, out_file.with_suffix(".md"))
+    extra = [
+        "-s",
+        "-f", "markdown+tex_math_dollars+pipe_tables+raw_html+implicit_figures",
+        "-t", "latex",
+        "-V", "documentclass=ctexart",
+        "-V", "geometry:margin=2cm",
+        "-V", "fontsize=11pt",
+        "-V", "colorlinks=true",
+        "--resource-path", str(md.parent),
+    ]
+    pypandoc.convert_file(str(md), "latex", outputfile=str(out_file), extra_args=extra)
+    return out_file
