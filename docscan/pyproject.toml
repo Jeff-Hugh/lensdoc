@@ -1,0 +1,11 @@
+[project]
+name = "docscan"
+version = "0.1.0"
+description = "Document OCR/parse standalone app: PDF & images -> Markdown / DOCX / LaTeX"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "mineru>=4.0,<5",
+]
+
+[tool.uv]
+package = false
