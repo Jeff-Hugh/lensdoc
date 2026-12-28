@@ -42,7 +42,7 @@ def main():
                 data={"tier": "standard", "formats": "md,docx,latex", "name": "n2test"},
             )
         assert r.status_code == 200, r.text
-        job_id = r.json()["id"]
+        job_id = r.json()["jobs"][0]["id"]
         print("✓ 提交任务", job_id)
 
         deadline = time.time() + 180

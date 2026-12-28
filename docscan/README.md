@@ -33,7 +33,14 @@ uv pip install --python .venv/bin/python "mineru>=4.0,<5" pypandoc pypdf pillow
 .venv/bin/python scripts/docscan.py parse report.pdf -o out/r --pages 1-5 --tier basic
 ```
 
-参数：`--tier flash|basic|standard|advanced`（默认 standard）、`--formats md,docx,latex|all`、`--ocr-mode auto|ocr|txt`、`--name`、`-v`。
+# 目录批量：每个文件单独输出到 out/batch/<文件名>/
+.venv/bin/python scripts/docscan.py parse data/inputs/batch_dir -o out/batch --formats all
+
+# 清理历史任务（按保留天数与最大任务数）
+.venv/bin/python scripts/docscan.py cleanup --days 7 --max-jobs 100 [--dry-run]
+```
+
+参数：`--tier flash|basic|standard|advanced`（默认 standard）、`--formats md,docx,latex|all`、`--ocr-mode auto|ocr|txt`、`--name`、`--split/--merge/--recursive`、`--reference-docx`、`-v`。
 
 ## 输出结构
 
@@ -58,13 +65,27 @@ out/
 .venv/bin/python scripts/serve.py      # 打开 http://127.0.0.1:8766
 ```
 
-- 拖拽/多选上传 PDF 或图片（多图按顺序合并为一篇文档），选择档位与导出格式
+- 拖拽/多选上传或「选择文件夹」；勾选「每个文件单独输出」则逐文件生成独立任务，否则多个文件合并为一篇文档
 - 任务队列自动解析并显示进度；完成后可「预览」（渲染效果 / Markdown 源码）并下载 Markdown 包、DOCX、LaTeX 包等
-- 任务记录持久化在 `data/jobs/`，重启服务不丢历史
+- DOCX 默认套用中文样式模板 `templates/docx/reference.docx`（可用 `scripts/make_reference_docx.py` 重新生成）
+- 历史任务按保留策略自动清理（默认保留 7 天、最多 100 个）：`DOCSCAN_RETENTION_DAYS`、`DOCSCAN_MAX_JOBS`、`DOCSCAN_CLEAN_INTERVAL_H`；页面「清理历史」可手动触发
+
+### 局域网访问与访问令牌
+
+```bash
+# 仅本机
+.venv/bin/python scripts/serve.py
+# 局域网 + 令牌保护（也可用环境变量 DOCSCAN_TOKEN）
+.venv/bin/python scripts/serve.py --host 0.0.0.0 --token 我的口令
+```
+
+- 不设令牌则无鉴权（本地默认）；设令牌后除 `/login` 外全部需要登录（Cookie 会话 30 天），API 也可用 `X-Auth-Token` 头。
+- 监听非回环地址但未设令牌时启动会给出警告；无 HTTPS，请只在可信局域网使用。
 
 ## 自检
 
 ```bash
 .venv/bin/python scripts/test_n1.py    # 导出层
 .venv/bin/python scripts/test_n2.py    # Web API 端到端（自动起停服务）
+.venv/bin/python scripts/test_n3.py    # DOCX 模板 / 清理策略 / 鉴权 / split 批量
 ```

@@ -25,6 +25,7 @@
   .dropzone:hover, .dropzone.drag { border-color:var(--accent); background:var(--accent-soft); }
   .dropzone .big { font-size:15px; font-weight:600; color:var(--accent); margin-bottom:4px; }
   .dropzone .hint { font-size:12px; color:var(--muted); }
+  .linkbtn { color:var(--accent); text-decoration:underline; cursor:pointer; }
   .files { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
   .file-row { display:flex; align-items:center; gap:8px; background:#f9fafb; border:1px solid var(--line);
     border-radius:8px; padding:6px 10px; font-size:13px; }
@@ -113,14 +114,17 @@
 <header>
   <h1>📄 docscan</h1>
   <span class="sub">PDF / 多张图片 → Markdown · DOCX · LaTeX（本地 MinerU 解析）</span>
+  <div class="grow"></div>
+  <span class="sub" id="authInfo"></span>
 </header>
 <main>
   <section class="card">
     <h2>新建解析任务</h2>
     <div class="dropzone" id="dropzone">
-      <div class="big">把 PDF 或图片拖到这里，或点击选择文件</div>
-      <div class="hint">支持 .pdf / .png / .jpg / .jpeg / .webp / .bmp / .tif；多张图片将按顺序合并为一篇文档</div>
-      <input type="file" id="fileInput" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.avif">
+      <div class="big">把 PDF 或图片拖到这里，或 <span class="linkbtn" id="pickFiles">选择文件</span> / <span class="linkbtn" id="pickDir">选择文件夹</span></div>
+      <div class="hint">支持 .pdf / .png / .jpg / .jpeg / .webp / .bmp / .tif；多个文件默认合并为一篇文档，勾选「每个文件单独输出」则逐个解析</div>
+      <input type="file" id="fileInput" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.avif,.heic">
+      <input type="file" id="dirInput" webkitdirectory multiple hidden>
     </div>
     <div class="files" id="fileList"></div>
     <div class="settings">
@@ -143,6 +147,9 @@
         <span>名称</span>
         <input type="text" id="taskName" placeholder="默认取文件名">
       </div>
+      <div class="field">
+        <label title="勾选后每个文件生成一个独立任务与文档；不勾选时多个文件合并为一篇文档"><input type="checkbox" id="split"> 每个文件单独输出</label>
+      </div>
       <div class="grow"></div>
       <button class="btn primary" id="submitBtn" disabled>开始解析</button>
     </div>
@@ -153,8 +160,10 @@
     <div class="row" style="margin-bottom:12px">
       <h2 style="margin:0">任务列表</h2>
       <span class="tag" id="jobCount">0</span>
+      <span class="sub" style="color:var(--muted);font-size:12px" id="retentionInfo"></span>
       <div class="grow"></div>
       <span class="sub" style="color:var(--muted);font-size:12px" id="pollInfo"></span>
+      <button class="btn small" id="cleanupBtn" title="按保留天数与最大任务数清理历史任务输出">清理历史</button>
     </div>
     <div class="jobs" id="jobs"></div>
   </section>
@@ -198,6 +207,7 @@ function addFiles(fileList) {
   for (const f of fileList) {
     const ext = (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
     if (!okExt.includes(ext)) { showError('不支持的文件类型：' + f.name); continue; }
+    f.displayName = f.webkitRelativePath || f.name;
     state.files.push(f);
   }
   renderFiles();
@@ -207,7 +217,7 @@ function renderFiles() {
   box.innerHTML = state.files.map((f, i) => `
     <div class="file-row">
       <span class="idx">${i + 1}</span>
-      <span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>
+      <span class="fname" title="${esc(f.displayName || f.name)}">${esc(f.displayName || f.name)}</span>
       <span class="fsize">${fmtSize(f.size)}</span>
       <button class="iconbtn" onclick="moveFile(${i}, -1)" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
       <button class="iconbtn" onclick="moveFile(${i}, 1)" ${i === state.files.length - 1 ? 'disabled' : ''} title="下移">↓</button>
@@ -222,7 +232,10 @@ function showError(msg) {
 }
 
 $('#dropzone').onclick = () => $('#fileInput').click();
+$('#pickFiles').onclick = (e) => { e.stopPropagation(); $('#fileInput').click(); };
+$('#pickDir').onclick = (e) => { e.stopPropagation(); $('#dirInput').click(); };
 $('#fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+$('#dirInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
 ['dragenter','dragover'].forEach(ev => $('#dropzone').addEventListener(ev, e => { e.preventDefault(); $('#dropzone').classList.add('drag'); }));
 ['dragleave','drop'].forEach(ev => $('#dropzone').addEventListener(ev, e => { e.preventDefault(); $('#dropzone').classList.remove('drag'); }));
 $('#dropzone').addEventListener('drop', e => addFiles(e.dataTransfer.files));
@@ -237,9 +250,12 @@ $('#submitBtn').onclick = async () => {
   fd.append('tier', $('#tier').value);
   fd.append('formats', fmts.join(','));
   fd.append('name', $('#taskName').value.trim());
+  const split = $('#split').checked;
+  fd.append('split', split ? 'true' : 'false');
   state.busy = true; $('#submitBtn').disabled = true; $('#submitBtn').textContent = '上传中…';
   try {
     const r = await fetch('/api/jobs', {method: 'POST', body: fd});
+    if (r.status === 401) { location.href = '/login'; return; }
     if (!r.ok) throw new Error((await r.text()).slice(0, 500));
     state.files = []; $('#taskName').value = ''; renderFiles(); showError('');
     await poll();
@@ -307,6 +323,7 @@ function renderJobs(jobs) {
 
 async function jget(url) {
   const r = await fetch(url);
+  if (r.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
   if (!r.ok) throw new Error((await r.text()).slice(0, 300));
   return r.json();
 }
@@ -387,6 +404,31 @@ window.switchTab = (tab) => {
   renderTab();
 };
 
+// ---------- config / cleanup ----------
+async function loadConfig() {
+  try {
+    const cfg = await jget('/api/config');
+    const sel = $('#tier');
+    if (cfg.tiers && [...sel.options].every(o => cfg.tiers.includes(o.value))) sel.value = cfg.default_tier || 'standard';
+    const ri = cfg.retention_days > 0 ? `保留 ${cfg.retention_days} 天内任务` : '不按时间清理';
+    const mj = cfg.max_jobs > 0 ? `，最多 ${cfg.max_jobs} 个` : '';
+    $('#retentionInfo').textContent = `历史任务：${ri}${mj}`;
+    $('#cleanupBtn').disabled = !(cfg.retention_days > 0 || cfg.max_jobs > 0);
+    $('#authInfo').innerHTML = cfg.auth_enabled
+      ? `🔒 已开启令牌保护 · <a href="/logout" style="color:var(--accent)">退出</a>`
+      : '';
+  } catch (e) {}
+}
+$('#cleanupBtn').onclick = async () => {
+  if (!confirm('按保留策略清理已完成/失败的历史任务输出？（进行中的任务不受影响）')) return;
+  try {
+    const res = await fetch('/api/cleanup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({})}).then(r => r.json());
+    alert(`已清理 ${res.deleted.length} 个任务，释放 ${(res.freed_bytes / 1024 / 1024).toFixed(1)} MB`);
+    poll();
+  } catch (e) { alert('清理失败：' + e); }
+};
+
+loadConfig();
 poll();
 setInterval(poll, 1500);
 </script>

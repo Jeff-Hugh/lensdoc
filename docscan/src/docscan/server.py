@@ -1,7 +1,10 @@
-"""docscan 本地 Web 服务：上传 → 解析队列 → 预览 → 导出下载。"""
+"""docscan 本地 Web 服务：上传 → 解析队列 → 预览 → 导出下载 + 清理策略 + 可选简单鉴权。"""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import queue
 import re
 import shutil
@@ -9,14 +12,19 @@ import threading
 import time
 import uuid
 import zipfile
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from pydantic import BaseModel
 
+from .cleanup import (
+    cleanup_interval_s,
+    cleanup_jobs,
+    default_max_jobs,
+    default_retention_days,
+)
 from .exports import export_docx, export_latex, export_markdown, ensure_markdown
 from .mineru_runner import IMAGE_EXTS, parse_to_dir
 
@@ -29,6 +37,35 @@ ALLOWED_EXTS = {".pdf"} | IMAGE_EXTS
 MAX_UPLOAD_MB = 500
 
 
+# ---------------- auth ----------------
+def auth_token() -> str:
+    return os.environ.get("DOCSCAN_TOKEN", "").strip()
+
+
+def _cookie_value(token: str) -> str:
+    return hashlib.sha256(("docscan-auth:" + token).encode("utf-8")).hexdigest()
+
+
+def _login_page(error: str = "") -> str:
+    err = f'<div class="err">{error}</div>' if error else ""
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>docscan 登录</title>
+<style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f6f9;
+font:14px/1.6 -apple-system,"PingFang SC",sans-serif;color:#1f2937}}
+.box{{background:#fff;border:1px solid #e3e8ef;border-radius:14px;padding:28px 30px;width:340px;
+box-shadow:0 8px 30px rgba(16,24,40,.08)}}h1{{font-size:17px;margin:0 0 4px}}
+p{{margin:0 0 18px;color:#6b7280;font-size:12px}}
+input{{width:100%;box-sizing:border-box;border:1px solid #e3e8ef;border-radius:8px;padding:9px 12px;font-size:14px;outline:none}}
+input:focus{{border-color:#2563eb}}
+button{{margin-top:14px;width:100%;background:#2563eb;color:#fff;border:none;border-radius:8px;padding:10px;font-size:14px;
+font-weight:600;cursor:pointer}}button:hover{{background:#1d4ed8}}
+.err{{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:12px}}
+</style></head><body><form class="box" method="post" action="/login">
+<h1>📄 docscan</h1><p>该服务已开启访问令牌保护，请输入令牌</p>{err}
+<input type="password" name="token" placeholder="访问令牌" autofocus autocomplete="current-password">
+<button type="submit">进入</button></form></body></html>"""
+
+
 def _now() -> float:
     return time.time()
 
@@ -39,14 +76,24 @@ def _safe_name(name: str) -> str:
     return base[:120]
 
 
+def _safe_stem(name: str) -> str:
+    stem = Path(name).stem
+    stem = re.sub(r"[^\w.\-\u4e00-\u9fff]+", "_", stem).strip("._") or "document"
+    return stem[:80]
+
+
+def _truthy(v: str) -> bool:
+    return str(v).strip().lower() in ("1", "true", "on", "yes")
+
+
 class Job:
     def __init__(self, jid: str, name: str, files: list[str], tier: str, formats: list[str]):
         self.id = jid
         self.name = name
-        self.files = files  # 原始文件名列表（顺序）
+        self.files = files
         self.tier = tier
         self.formats = formats
-        self.status = "queued"  # queued | running | done | failed
+        self.status = "queued"
         self.progress = 0.0
         self.stage = "排队中"
         self.message = ""
@@ -94,6 +141,8 @@ class JobManager:
         self._load_existing()
         self.worker = threading.Thread(target=self._worker_loop, daemon=True)
         self.worker.start()
+        self._cleanup_thread = threading.Thread(target=self._cleanup_loop, daemon=True)
+        self._cleanup_thread.start()
 
     def _load_existing(self) -> None:
         for d in sorted(JOBS_DIR.iterdir()):
@@ -115,29 +164,16 @@ class JobManager:
             except Exception:
                 continue
 
-    def submit(self, files: list[tuple[str, bytes]], tier: str, formats: list[str], name: str = "") -> Job:
-        if not files:
-            raise ValueError("至少需要上传一个文件")
-        if tier not in TIERS:
-            raise ValueError(f"未知档位: {tier}")
-        fmts = [f for f in formats if f in FORMATS]
-        if not fmts:
-            raise ValueError("至少选择一种导出格式")
+    # ---- submit ----
+    def _create_job(self, name: str, files: list[tuple[str, bytes]], tier: str, fmts: list[str]) -> Job:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
-        names = [_safe_name(fn) for fn, _ in files]
-        if not name:
-            name = Path(names[0]).stem if len(names) == 1 else "document"
-        name = re.sub(r"[\\/:*?\"<>|\s]+", "_", name).strip("._") or "document"
-        job = Job(jid, name, names, tier, fmts)
+        job = Job(jid, name, [], tier, fmts)
         job.dir.mkdir(parents=True, exist_ok=True)
         in_dir = job.dir / "inputs"
         in_dir.mkdir(exist_ok=True)
         saved = []
-        for i, ((fn, data), safe) in enumerate(zip(files, names)):
-            ext = Path(fn).suffix.lower()
-            if ext not in ALLOWED_EXTS:
-                raise ValueError(f"不支持的文件类型: {fn}（支持 PDF 与常见图片格式）")
-            out_name = f"{i:02d}_{safe}"
+        for i, (fn, data) in enumerate(files):
+            out_name = f"{i:02d}_{_safe_name(fn)}"
             (in_dir / out_name).write_bytes(data)
             saved.append(out_name)
         job.files = saved
@@ -146,6 +182,36 @@ class JobManager:
             job.save()
         self.q.put(jid)
         return job
+
+    def submit(self, files: list[tuple[str, bytes]], tier: str, formats: list[str],
+               name: str = "", split: bool = False) -> list[Job]:
+        if not files:
+            raise ValueError("至少需要上传一个文件")
+        if tier not in TIERS:
+            raise ValueError(f"未知档位: {tier}")
+        fmts = [f for f in formats if f in FORMATS]
+        if not fmts:
+            raise ValueError("至少选择一种导出格式")
+        for fn, data in files:
+            ext = Path(fn).suffix.lower()
+            if ext not in ALLOWED_EXTS:
+                raise ValueError(f"不支持的文件类型: {fn}（支持 PDF 与常见图片格式）")
+        if split:
+            jobs = []
+            used: dict[str, int] = {}
+            for fn, data in files:
+                nm = _safe_stem(fn)
+                if nm in used:
+                    used[nm] += 1
+                    nm = f"{nm}-{used[nm]}"
+                else:
+                    used[nm] = 1
+                jobs.append(self._create_job(nm, [(fn, data)], tier, fmts))
+            return jobs
+        if not name:
+            name = _safe_stem(files[0][0]) if len(files) == 1 else "document"
+        name = re.sub(r"[\\/:*?\"<>|\s]+", "_", name).strip("._") or "document"
+        return [self._create_job(name, files, tier, fmts)]
 
     def get(self, jid: str) -> Job:
         with self.lock:
@@ -176,6 +242,26 @@ class JobManager:
             job.save()
         self.q.put(jid)
         return job
+
+    # ---- cleanup ----
+    def cleanup(self, retention_days: float | None = None, max_jobs: int | None = None, dry_run: bool = False) -> dict:
+        with self.lock:
+            busy = {j.id for j in self.jobs.values() if j.status in ("queued", "running")}
+            res = cleanup_jobs(JOBS_DIR, retention_days=retention_days, max_jobs=max_jobs,
+                               dry_run=dry_run, skip_ids=busy)
+            for d in res["deleted"]:
+                self.jobs.pop(d["id"], None)
+            return res
+
+    def _cleanup_loop(self) -> None:
+        # 启动后先清理一次（延迟几秒避免阻塞启动）
+        time.sleep(5)
+        while True:
+            try:
+                self.cleanup()
+            except Exception:
+                pass
+            time.sleep(max(60.0, cleanup_interval_s()))
 
     def _worker_loop(self) -> None:
         while True:
@@ -250,13 +336,55 @@ class JobManager:
 
 manager = JobManager()
 
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    yield
+app = FastAPI(title="docscan")
 
 
-app = FastAPI(title="docscan", lifespan=lifespan)
+# ---------------- auth middleware ----------------
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    token = auth_token()
+    if not token:
+        return await call_next(request)
+    path = request.url.path
+    if path in ("/login", "/favicon.ico"):
+        return await call_next(request)
+    hdr = request.headers.get("x-auth-token", "")
+    cookie = request.cookies.get("docscan_auth", "")
+    ok = False
+    if hdr and hmac.compare_digest(hdr, token):
+        ok = True
+    if not ok and cookie and hmac.compare_digest(cookie, _cookie_value(token)):
+        ok = True
+    if ok:
+        return await call_next(request)
+    if path.startswith("/api/"):
+        return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    return RedirectResponse(url="/login", status_code=302)
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_get():
+    if not auth_token():
+        return RedirectResponse(url="/", status_code=302)
+    return _login_page()
+
+
+@app.post("/login")
+async def login_post(request: Request, token: str = Form("")):
+    expected = auth_token()
+    if expected and hmac.compare_digest(token.strip(), expected):
+        resp = RedirectResponse(url="/", status_code=303)
+        resp.set_cookie("docscan_auth", _cookie_value(expected), httponly=True, samesite="lax",
+                        max_age=30 * 24 * 3600, path="/")
+        return resp
+    return _login_page("令牌错误，请重试")
+
+
+@app.get("/logout")
+def logout():
+    resp = RedirectResponse(url="/login" if auth_token() else "/", status_code=302)
+    resp.delete_cookie("docscan_auth", path="/")
+    return resp
 
 
 # ---------------- pages ----------------
@@ -267,7 +395,12 @@ def index():
 
 @app.get("/api/config")
 def config():
-    return {"tiers": TIERS, "formats": FORMATS, "default_tier": "standard"}
+    return {
+        "tiers": TIERS, "formats": FORMATS, "default_tier": "standard",
+        "auth_enabled": bool(auth_token()),
+        "retention_days": default_retention_days(),
+        "max_jobs": default_max_jobs(),
+    }
 
 
 @app.get("/api/jobs")
@@ -283,6 +416,7 @@ async def create_job(
     tier: str = Form("standard"),
     formats: str = Form("md,docx,latex"),
     name: str = Form(""),
+    split: str = Form("false"),
 ):
     data: list[tuple[str, bytes]] = []
     total = 0
@@ -296,10 +430,10 @@ async def create_job(
     if "all" in fmt_list:
         fmt_list = list(FORMATS)
     try:
-        job = manager.submit(data, tier, fmt_list, name)
+        jobs = manager.submit(data, tier, fmt_list, name, split=_truthy(split))
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return job.to_dict()
+    return {"jobs": [j.to_dict() for j in jobs]}
 
 
 @app.get("/api/jobs/{jid}")
@@ -327,13 +461,18 @@ def retry_job(jid: str):
         raise HTTPException(409, str(e))
 
 
-def _job_export_path(job: Job, rel: str) -> Path:
-    """安全解析 job out 目录下的文件路径。"""
-    base = (job.out_dir / "exports").resolve()
-    target = (job.out_dir / rel).resolve()
-    if not str(target).startswith(str(job.out_dir.resolve())) or not target.exists():
-        raise HTTPException(404, "file not found")
-    return target
+class CleanupReq(BaseModel):
+    days: float | None = None
+    max_jobs: int | None = None
+    dry_run: bool = False
+
+
+@app.post("/api/cleanup")
+def run_cleanup(req: CleanupReq | None = None):
+    req = req or CleanupReq()
+    res = manager.cleanup(retention_days=req.days, max_jobs=req.max_jobs, dry_run=req.dry_run)
+    res["deleted"] = [{k: v for k, v in d.items()} for d in res["deleted"]]
+    return res
 
 
 @app.get("/api/jobs/{jid}/markdown", response_class=PlainTextResponse)

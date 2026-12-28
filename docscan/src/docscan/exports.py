@@ -16,6 +16,7 @@ if _BUNDLED_PANDOC.exists() and os.access(_BUNDLED_PANDOC, os.X_OK):
     os.environ.setdefault("PYPANDOC_PANDOC", str(_BUNDLED_PANDOC))
 
 _MD_IMG_RE = re.compile(r"(images/[^)\s\"']+)\.webp")
+DEFAULT_REFERENCE_DOCX = _ROOT / "templates" / "docx" / "reference.docx"
 
 
 def _md_with_png_links(doc_dir: Path) -> str:
@@ -76,8 +77,10 @@ def export_docx(doc_dir: Path, out_file: Path, reference_doc: Path | None = None
         "-f", "markdown+tex_math_dollars+pipe_tables+raw_html+implicit_figures",
         "--resource-path", str(md.parent),
     ]
+    if reference_doc is None:
+        reference_doc = DEFAULT_REFERENCE_DOCX if DEFAULT_REFERENCE_DOCX.exists() else None
     if reference_doc and Path(reference_doc).exists():
-        extra += ["--reference-doc", str(reference_doc)]
+        extra += ["--reference-doc", str(Path(reference_doc))]
     pypandoc.convert_file(str(md), "docx", outputfile=str(out_file), extra_args=extra)
     return out_file
 
