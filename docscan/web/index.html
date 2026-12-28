@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docscan · 文档解析</title>
+<style>
+  :root {
+    --bg:#f4f6f9; --panel:#ffffff; --line:#e3e8ef; --text:#1f2937; --muted:#6b7280;
+    --accent:#2563eb; --accent-soft:#eff6ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --radius:12px;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 24px; background:var(--panel);
+    border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:.2px; }
+  header .sub { color:var(--muted); font-size:12px; }
+  main { max-width:1080px; margin:0 auto; padding:20px 20px 60px; display:flex; flex-direction:column; gap:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  .card h2 { font-size:14px; margin:0 0 12px; font-weight:600; color:var(--text); }
+  .dropzone { border:2px dashed #c7d2fe; border-radius:var(--radius); background:#f8faff; padding:24px 16px;
+    text-align:center; cursor:pointer; transition:all .15s; }
+  .dropzone:hover, .dropzone.drag { border-color:var(--accent); background:var(--accent-soft); }
+  .dropzone .big { font-size:15px; font-weight:600; color:var(--accent); margin-bottom:4px; }
+  .dropzone .hint { font-size:12px; color:var(--muted); }
+  .files { display:flex; flex-direction:column; gap:6px; margin-top:12px; }
+  .file-row { display:flex; align-items:center; gap:8px; background:#f9fafb; border:1px solid var(--line);
+    border-radius:8px; padding:6px 10px; font-size:13px; }
+  .file-row .idx { color:var(--muted); width:20px; text-align:right; font-variant-numeric:tabular-nums; }
+  .file-row .fname { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .file-row .fsize { color:var(--muted); font-size:12px; }
+  .iconbtn { border:none; background:transparent; cursor:pointer; color:var(--muted); padding:2px 5px; border-radius:6px; font-size:13px; }
+  .iconbtn:hover { background:#e5e7eb; color:var(--text); }
+  .iconbtn:disabled { opacity:.3; cursor:default; }
+  .settings { display:flex; flex-wrap:wrap; gap:16px; align-items:center; margin-top:14px; }
+  .field { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+  .field select, .field input[type=text] { border:1px solid var(--line); border-radius:8px; padding:6px 10px;
+    font-size:13px; color:var(--text); background:#fff; outline:none; }
+  .field input[type=text] { width:160px; }
+  .field select:focus, .field input[type=text]:focus { border-color:var(--accent); }
+  .field label { display:flex; align-items:center; gap:4px; cursor:pointer; color:var(--text); }
+  .row { display:flex; align-items:center; gap:10px; }
+  .grow { flex:1; }
+  button.btn, a.btn { display:inline-block; text-decoration:none; line-height:1.5; border:1px solid var(--line); background:#fff; color:var(--text); border-radius:8px;
+    padding:7px 14px; font-size:13px; cursor:pointer; font-weight:500; }
+  button.btn:hover, a.btn:hover { border-color:var(--accent); color:var(--accent); }
+  button.btn.primary, a.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.btn.primary:hover, a.btn.primary:hover { background:#1d4ed8; color:#fff; }
+  button.btn.small, a.btn.small { padding:4px 10px; font-size:12px; }
+  button.btn.ghost, a.btn.ghost { border-color:transparent; background:transparent; color:var(--muted); }
+  button.btn.ghost:hover, a.btn.ghost:hover { background:#f3f4f6; }
+  button.btn.danger:hover, a.btn.danger:hover { border-color:var(--bad); color:var(--bad); }
+  .jobs { display:flex; flex-direction:column; gap:10px; }
+  .job { border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:#fff; }
+  .job-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .job-name { font-weight:600; font-size:14px; }
+  .tag { font-size:11px; padding:2px 7px; border-radius:999px; background:#f3f4f6; color:var(--muted); }
+  .tag.tier { background:#eef2ff; color:#4f46e5; }
+  .tag.fmt { background:#f0fdf4; color:#15803d; }
+  .status { font-size:12px; padding:2px 8px; border-radius:999px; font-weight:600; }
+  .status.queued { background:#f3f4f6; color:var(--muted); }
+  .status.running { background:#fef3c7; color:#b45309; }
+  .status.done { background:#dcfce7; color:#15803d; }
+  .status.failed { background:#fee2e2; color:#b91c1c; }
+  .job-meta { color:var(--muted); font-size:12px; margin-top:4px; word-break:break-all; }
+  .progress { height:6px; background:#e5e7eb; border-radius:999px; overflow:hidden; margin-top:10px; }
+  .progress > div { height:100%; background:linear-gradient(90deg,#60a5fa,#2563eb); border-radius:999px; transition:width .4s; }
+  .stage-line { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:5px; }
+  .job-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+  .job-actions a.btn { text-decoration:none; }
+  .error-box { margin-top:8px; background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:8px;
+    padding:8px 10px; font-size:12px; white-space:pre-wrap; max-height:140px; overflow:auto; }
+  .empty { color:var(--muted); text-align:center; padding:24px 0; font-size:13px; }
+  /* modal */
+  .modal { position:fixed; inset:0; background:rgba(15,23,42,.45); display:none; z-index:50;
+    align-items:center; justify-content:center; padding:24px; }
+  .modal.open { display:flex; }
+  .modal-panel { background:#fff; border-radius:14px; width:min(1000px,100%); height:min(88vh,900px);
+    display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+  .modal-head { display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .modal-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tabs { display:flex; gap:4px; background:#f3f4f6; border-radius:8px; padding:3px; }
+  .tabs button { border:none; background:transparent; padding:5px 12px; border-radius:6px; cursor:pointer; font-size:13px; color:var(--muted); }
+  .tabs button.active { background:#fff; color:var(--text); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .modal-body { flex:1; overflow:auto; padding:20px 28px; }
+  .modal-body.tab-md { padding:0; }
+  .md-source { margin:0; padding:18px 20px; font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; word-break:break-word; }
+  .markdown-body { font-size:14.5px; line-height:1.75; color:#111827; }
+  .markdown-body h1 { font-size:24px; border-bottom:1px solid var(--line); padding-bottom:8px; }
+  .markdown-body h2 { font-size:20px; margin-top:28px; }
+  .markdown-body h3 { font-size:16px; margin-top:22px; }
+  .markdown-body p { margin:10px 0; }
+  .markdown-body img { max-width:100%; display:block; margin:12px auto; }
+  .markdown-body table { border-collapse:collapse; margin:14px 0; width:100%; font-size:13.5px; }
+  .markdown-body th, .markdown-body td { border:1px solid #d1d5db; padding:6px 10px; text-align:left; vertical-align:top; }
+  .markdown-body th { background:#f9fafb; font-weight:600; }
+  .markdown-body pre { background:#f6f8fa; padding:12px; border-radius:8px; overflow:auto; font-size:12.5px; }
+  .markdown-body code { background:#f3f4f6; padding:1px 4px; border-radius:4px; font-size:.92em; }
+  .markdown-body pre code { background:transparent; padding:0; }
+  .markdown-body math { font-size:1.05em; }
+  .markdown-body math[display="block"] { display:block; margin:14px 0; overflow-x:auto; }
+  .markdown-body blockquote { border-left:3px solid #d1d5db; margin:10px 0; padding:2px 14px; color:#4b5563; }
+  .loading { color:var(--muted); padding:30px; text-align:center; }
+  @media (max-width:640px) {
+    .modal { padding:0; } .modal-panel { height:100vh; border-radius:0; }
+    .modal-body { padding:14px 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>📄 docscan</h1>
+  <span class="sub">PDF / 多张图片 → Markdown · DOCX · LaTeX（本地 MinerU 解析）</span>
+</header>
+<main>
+  <section class="card">
+    <h2>新建解析任务</h2>
+    <div class="dropzone" id="dropzone">
+      <div class="big">把 PDF 或图片拖到这里，或点击选择文件</div>
+      <div class="hint">支持 .pdf / .png / .jpg / .jpeg / .webp / .bmp / .tif；多张图片将按顺序合并为一篇文档</div>
+      <input type="file" id="fileInput" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.avif">
+    </div>
+    <div class="files" id="fileList"></div>
+    <div class="settings">
+      <div class="field">
+        <span>档位</span>
+        <select id="tier">
+          <option value="standard" selected>standard（质量优先，推荐）</option>
+          <option value="basic">basic（小模型，较快）</option>
+          <option value="flash">flash（原生文本，最快）</option>
+          <option value="advanced">advanced（更高质量）</option>
+        </select>
+      </div>
+      <div class="field">
+        <span>导出</span>
+        <label><input type="checkbox" class="fmt" value="md" checked> Markdown</label>
+        <label><input type="checkbox" class="fmt" value="docx" checked> DOCX</label>
+        <label><input type="checkbox" class="fmt" value="latex" checked> LaTeX</label>
+      </div>
+      <div class="field">
+        <span>名称</span>
+        <input type="text" id="taskName" placeholder="默认取文件名">
+      </div>
+      <div class="grow"></div>
+      <button class="btn primary" id="submitBtn" disabled>开始解析</button>
+    </div>
+    <div class="error-box" id="submitError" style="display:none"></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:12px">
+      <h2 style="margin:0">任务列表</h2>
+      <span class="tag" id="jobCount">0</span>
+      <div class="grow"></div>
+      <span class="sub" style="color:var(--muted);font-size:12px" id="pollInfo"></span>
+    </div>
+    <div class="jobs" id="jobs"></div>
+  </section>
+</main>
+
+<div class="modal" id="modal">
+  <div class="modal-panel">
+    <div class="modal-head">
+      <div class="modal-title" id="modalTitle"></div>
+      <div class="grow"></div>
+      <div class="tabs">
+        <button id="tabPreview" class="active" onclick="switchTab('preview')">渲染预览</button>
+        <button id="tabMarkdown" onclick="switchTab('markdown')">Markdown 源码</button>
+      </div>
+      <button class="btn small ghost" onclick="closeModal()">关闭 ✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"><div class="loading">加载中…</div></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const state = { files: [], previewJob: null, tab: 'preview', previewHtml: '', markdownText: '', busy: false };
+
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+function fmtTime(ts) {
+  if (!ts) return '';
+  return new Date(ts * 1000).toLocaleString('zh-CN', {hour12: false});
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ---------- file selection ----------
+function addFiles(fileList) {
+  const okExt = ['.pdf','.png','.jpg','.jpeg','.webp','.bmp','.tif','.tiff','.avif'];
+  for (const f of fileList) {
+    const ext = (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+    if (!okExt.includes(ext)) { showError('不支持的文件类型：' + f.name); continue; }
+    state.files.push(f);
+  }
+  renderFiles();
+}
+function renderFiles() {
+  const box = $('#fileList');
+  box.innerHTML = state.files.map((f, i) => `
+    <div class="file-row">
+      <span class="idx">${i + 1}</span>
+      <span class="fname" title="${esc(f.name)}">${esc(f.name)}</span>
+      <span class="fsize">${fmtSize(f.size)}</span>
+      <button class="iconbtn" onclick="moveFile(${i}, -1)" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
+      <button class="iconbtn" onclick="moveFile(${i}, 1)" ${i === state.files.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+      <button class="iconbtn" onclick="removeFile(${i})" title="移除">✕</button>
+    </div>`).join('');
+  $('#submitBtn').disabled = state.files.length === 0 || state.busy;
+}
+window.moveFile = (i, d) => { const j = i + d; if (j < 0 || j >= state.files.length) return; [state.files[i], state.files[j]] = [state.files[j], state.files[i]]; renderFiles(); };
+window.removeFile = (i) => { state.files.splice(i, 1); renderFiles(); };
+function showError(msg) {
+  const b = $('#submitError'); b.style.display = msg ? 'block' : 'none'; b.textContent = msg || '';
+}
+
+$('#dropzone').onclick = () => $('#fileInput').click();
+$('#fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter','dragover'].forEach(ev => $('#dropzone').addEventListener(ev, e => { e.preventDefault(); $('#dropzone').classList.add('drag'); }));
+['dragleave','drop'].forEach(ev => $('#dropzone').addEventListener(ev, e => { e.preventDefault(); $('#dropzone').classList.remove('drag'); }));
+$('#dropzone').addEventListener('drop', e => addFiles(e.dataTransfer.files));
+
+$('#submitBtn').onclick = async () => {
+  if (!state.files.length || state.busy) return;
+  const fmts = [...document.querySelectorAll('.fmt:checked')].map(x => x.value);
+  if (!fmts.length) { showError('请至少选择一种导出格式'); return; }
+  showError('');
+  const fd = new FormData();
+  state.files.forEach(f => fd.append('files', f, f.name));
+  fd.append('tier', $('#tier').value);
+  fd.append('formats', fmts.join(','));
+  fd.append('name', $('#taskName').value.trim());
+  state.busy = true; $('#submitBtn').disabled = true; $('#submitBtn').textContent = '上传中…';
+  try {
+    const r = await fetch('/api/jobs', {method: 'POST', body: fd});
+    if (!r.ok) throw new Error((await r.text()).slice(0, 500));
+    state.files = []; $('#taskName').value = ''; renderFiles(); showError('');
+    await poll();
+  } catch (e) {
+    showError('提交失败：' + e.message);
+  } finally {
+    state.busy = false; $('#submitBtn').textContent = '开始解析'; renderFiles();
+  }
+};
+
+// ---------- jobs ----------
+let lastRendered = '';
+function renderJobs(jobs) {
+  $('#jobCount').textContent = jobs.length;
+  const box = $('#jobs');
+  if (!jobs.length) { box.innerHTML = '<div class="empty">还没有任务，上传一个 PDF 或几图片开始吧</div>'; return; }
+  const sig = JSON.stringify(jobs.map(j => [j.id, j.status, j.progress, j.stage, j.error]));
+  // 总是重建简单可靠（任务数不多）
+  box.innerHTML = jobs.map(j => {
+    const fmtTags = j.formats.map(f => `<span class="tag fmt">${f}</span>`).join('');
+    const filesTxt = j.files.length === 1 ? j.files.join('') : `${j.files.length} 个文件：${j.files.join('、')}`;
+    let body = '';
+    if (j.status === 'running' || j.status === 'queued') {
+      body = `<div class="progress"><div style="width:${j.progress}%"></div></div>
+        <div class="stage-line"><span>${esc(j.stage)}</span><span>${j.progress.toFixed(0)}%</span></div>`;
+    } else if (j.status === 'done') {
+      body = `<div class="job-actions">
+        <button class="btn small primary" onclick="openPreview('${j.id}')">预览</button>
+        ${j.outputs.md ? `<a class="btn small" href="/api/jobs/${j.id}/download/md">Markdown 包</a>` : ''}
+        ${j.outputs.md ? `<a class="btn small" href="/api/jobs/${j.id}/download/md_src">.md</a>` : ''}
+        ${j.outputs.docx ? `<a class="btn small" href="/api/jobs/${j.id}/download/docx">DOCX</a>` : ''}
+        ${j.outputs.tex ? `<a class="btn small" href="/api/jobs/${j.id}/download/tex">LaTeX 包</a>` : ''}
+        ${j.outputs.tex ? `<a class="btn small" href="/api/jobs/${j.id}/download/tex_src">.tex</a>` : ''}
+        <a class="btn small" href="/api/jobs/${j.id}/download/all">全部 (zip)</a>
+        <div class="grow"></div>
+        <button class="btn small ghost danger" onclick="deleteJob('${j.id}')">删除</button>
+      </div>`;
+    } else if (j.status === 'failed') {
+      body = `<div class="error-box">${esc(j.error || '解析失败')}</div>
+        <div class="job-actions">
+          <button class="btn small" onclick="retryJob('${j.id}')">重试</button>
+          <div class="grow"></div>
+          <button class="btn small ghost danger" onclick="deleteJob('${j.id}')">删除</button>
+        </div>`;
+    }
+    const statusText = {queued:'排队中', running:'解析中', done:'完成', failed:'失败'}[j.status] || j.status;
+    const meta = [
+      `提交 ${fmtTime(j.created)}`,
+      j.pages ? `${j.pages} 页` : null,
+      j.parse_s ? `解析 ${j.parse_s}s` : null,
+      filesTxt,
+    ].filter(Boolean).join(' · ');
+    return `<div class="job">
+      <div class="job-head">
+        <span class="job-name">${esc(j.name)}</span>
+        <span class="tag tier">${esc(j.tier)}</span>
+        ${fmtTags}
+        <span class="status ${j.status}">${statusText}</span>
+      </div>
+      <div class="job-meta">${esc(meta)}</div>
+      ${body}
+    </div>`;
+  }).join('');
+}
+
+async function jget(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300));
+  return r.json();
+}
+async function poll() {
+  try {
+    const jobs = await jget('/api/jobs');
+    renderJobs(jobs);
+    const active = jobs.some(j => j.status === 'running' || j.status === 'queued');
+    $('#pollInfo').textContent = active ? '有任务进行中，自动刷新…' : `上次刷新 ${new Date().toLocaleTimeString('zh-CN', {hour12:false})}`;
+    // 如果当前预览的任务完成了但还没加载内容，自动刷新预览
+    if (state.previewJob) {
+      const cur = jobs.find(j => j.id === state.previewJob);
+      if (cur && cur.status !== 'done') {
+        $('#modalBody').innerHTML = `<div class="loading">任务${cur.status === 'failed' ? '失败' : '尚未完成'}…</div>`;
+      } else if (cur && cur.status === 'done' && !state.previewLoaded) {
+        loadPreview(state.previewJob);
+      }
+    }
+  } catch (e) {
+    $('#pollInfo').textContent = '队列刷新失败';
+  }
+}
+
+window.deleteJob = async (id) => {
+  if (!confirm('删除该任务及其输出文件？')) return;
+  await fetch('/api/jobs/' + id, {method: 'DELETE'});
+  if (state.previewJob === id) closeModal();
+  poll();
+};
+window.retryJob = async (id) => {
+  try { await fetch('/api/jobs/' + id + '/retry', {method: 'POST'}); } catch (e) {}
+  poll();
+};
+
+// ---------- preview ----------
+window.openPreview = (id) => {
+  state.previewJob = id; state.previewLoaded = false; state.tab = 'preview';
+  state.previewHtml = ''; state.markdownText = '';
+  const title = document.querySelector(`[onclick="openPreview('${id}')"]`);
+  $('#modalTitle').textContent = title ? (title.closest('.job')?.querySelector('.job-name')?.textContent || '预览') : '预览';
+  $('#modal').classList.add('open');
+  $('#tabPreview').classList.add('active'); $('#tabMarkdown').classList.remove('active');
+  $('#modalBody').className = 'modal-body';
+  $('#modalBody').innerHTML = '<div class="loading">正在渲染预览…</div>';
+  loadPreview(id);
+};
+window.closeModal = () => { state.previewJob = null; $('#modal').classList.remove('open'); };
+$('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+async function loadPreview(id) {
+  try {
+    const [pv, md] = await Promise.all([
+      fetch(`/api/jobs/${id}/preview`).then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t); })),
+      fetch(`/api/jobs/${id}/markdown`).then(r => r.ok ? r.text() : ''),
+    ]);
+    if (state.previewJob !== id) return;
+    state.previewHtml = pv.html; state.markdownText = md; state.previewLoaded = true;
+    renderTab();
+  } catch (e) {
+    if (state.previewJob === id) $('#modalBody').innerHTML = `<div class="error-box">预览失败：${esc(e.message)}</div>`;
+  }
+}
+function renderTab() {
+  if (!state.previewLoaded) return;
+  if (state.tab === 'preview') {
+    $('#modalBody').className = 'modal-body';
+    $('#modalBody').innerHTML = `<div class="markdown-body">${state.previewHtml}</div>`;
+  } else {
+    $('#modalBody').className = 'modal-body tab-md';
+    $('#modalBody').innerHTML = `<pre class="md-source">${esc(state.markdownText)}</pre>`;
+  }
+}
+window.switchTab = (tab) => {
+  state.tab = tab;
+  $('#tabPreview').classList.toggle('active', tab === 'preview');
+  $('#tabMarkdown').classList.toggle('active', tab === 'markdown');
+  renderTab();
+};
+
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

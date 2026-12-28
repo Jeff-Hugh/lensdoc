@@ -5,3 +5,4 @@ data/inputs/
 data/outputs/
 .DS_Store
 bin/
+data/jobs/

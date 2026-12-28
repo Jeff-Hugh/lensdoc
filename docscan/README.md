@@ -52,8 +52,19 @@ out/
     └── images/            # 导出的 png 图片
 ```
 
+## Web 界面
+
+```bash
+.venv/bin/python scripts/serve.py      # 打开 http://127.0.0.1:8766
+```
+
+- 拖拽/多选上传 PDF 或图片（多图按顺序合并为一篇文档），选择档位与导出格式
+- 任务队列自动解析并显示进度；完成后可「预览」（渲染效果 / Markdown 源码）并下载 Markdown 包、DOCX、LaTeX 包等
+- 任务记录持久化在 `data/jobs/`，重启服务不丢历史
+
 ## 自检
 
 ```bash
-.venv/bin/python scripts/test_n1.py
+.venv/bin/python scripts/test_n1.py    # 导出层
+.venv/bin/python scripts/test_n2.py    # Web API 端到端（自动起停服务）
 ```

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import io
+import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,11 +12,15 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path
+from typing import Callable
 
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".avif"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic"}
+
+_RE_WINDOW = re.compile(rb"pages (\d+)-(\d+)/(\d+)")
+_RE_TQDM = re.compile(rb"(\d+)/(\d+)\s*\[")
 
 
 def _mineru_cli() -> str:
@@ -53,7 +60,6 @@ def _extract_zip(zip_path: Path, out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as z:
         z.extractall(out_dir)
-    # 有些情况下 zip 里多一层目录，把内容提出来
     md = out_dir / "markdown.md"
     if not md.exists():
         sub = [p for p in out_dir.iterdir() if p.is_dir() and (p / "markdown.md").exists()]
@@ -72,6 +78,59 @@ def _extract_zip(zip_path: Path, out_dir: Path) -> None:
     (out_dir / "images").mkdir(exist_ok=True)
 
 
+def _stream_output(proc: subprocess.Popen, progress_cb: Callable | None, verbose: bool) -> tuple[str, float]:
+    """读取子进程输出，解析进度；返回 (日志尾部, 最大进度 0~1)。"""
+    tail_parts: list[str] = []
+    buf = b""
+    best = 0.0
+    fd = proc.stdout.fileno()
+    while True:
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        buf += chunk
+        while True:
+            idx = -1
+            for sep in (b"\r", b"\n"):
+                i = buf.find(sep)
+                if i != -1 and (idx == -1 or i < idx):
+                    idx = i
+            if idx == -1:
+                break
+            raw, buf = buf[:idx], buf[idx + 1:]
+            if not raw:
+                continue
+            if verbose:
+                try:
+                    print(raw.decode(errors="replace"), flush=True)
+                except Exception:
+                    pass
+            tail_parts.append(raw.decode(errors="replace"))
+            if len(tail_parts) > 200:
+                tail_parts = tail_parts[-100:]
+            ratio = None
+            m = _RE_WINDOW.search(raw)
+            if m:
+                try:
+                    ratio = min(1.0, int(m.group(2)) / max(1, int(m.group(3))))
+                except Exception:
+                    ratio = None
+            if ratio is None:
+                m = _RE_TQDM.search(raw)
+                if m:
+                    try:
+                        ratio = min(1.0, int(m.group(1)) / max(1, int(m.group(2))))
+                    except Exception:
+                        ratio = None
+            if ratio is not None and ratio > best:
+                best = ratio
+                if progress_cb:
+                    progress_cb(10 + ratio * 72, f"解析中 {int(ratio * 100)}%")
+    if buf:
+        tail_parts.append(buf.decode(errors="replace"))
+    return "\n".join(tail_parts), best
+
+
 def parse_to_dir(
     inputs: list[Path],
     out_dir: Path,
@@ -81,8 +140,12 @@ def parse_to_dir(
     pages: str | None = None,
     verbose: bool = False,
     log=print,
+    progress_cb: Callable[[float, str], None] | None = None,
 ) -> dict:
-    """解析输入（PDF/多图合并为一个文档），把结果解压到 out_dir。返回耗时信息。"""
+    """解析输入（PDF/多图合并为一个文档），把结果解压到 out_dir。
+
+    progress_cb(percent, stage_text)：解析阶段 10~82，解压/收尾 82~85。
+    """
     inputs = [Path(p).resolve() for p in inputs]
     for p in inputs:
         if not p.exists():
@@ -90,6 +153,8 @@ def parse_to_dir(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
+    if progress_cb:
+        progress_cb(2, "准备输入")
 
     with tempfile.TemporaryDirectory(prefix="docscan_") as td:
         td_path = Path(td)
@@ -107,30 +172,28 @@ def parse_to_dir(
         ]
         if pages:
             cmd += ["--pages", pages]
+        if progress_cb:
+            progress_cb(8, "加载 MinerU 模型")
         t_parse0 = time.perf_counter()
-        if verbose:
-            proc = subprocess.Popen(cmd, stdout=sys.stdout, stderr=subprocess.STDOUT, text=True)
-            rc = proc.wait()
-            err = ""
-        else:
-            proc = subprocess.run(cmd, capture_output=True, text=True)
-            rc = proc.returncode
-            err = (proc.stderr or "") + (proc.stdout or "")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+        err, _ = _stream_output(proc, progress_cb, verbose)
+        rc = proc.wait()
         t_parse = time.perf_counter() - t_parse0
         if rc != 0:
-            tail = err[-2000:]
-            raise RuntimeError(f"MinerU 解析失败 (rc={rc}):\n{tail}")
+            raise RuntimeError(f"MinerU 解析失败 (rc={rc}):\n{err[-2000:]}")
+        if progress_cb:
+            progress_cb(84, "解压解析结果")
         _extract_zip(zip_path, out_dir)
 
-    # 页数（从 middle_json 读）
     page_count = None
     try:
-        import json
         mj = out_dir / "middle_json.json"
         if mj.exists():
             page_count = len(json.loads(mj.read_text(encoding="utf-8")).get("pages", []))
     except Exception:
         pass
+    if progress_cb:
+        progress_cb(86, "解析完成")
     info = {
         "inputs": [str(p) for p in inputs],
         "merged_pdf": merged,
