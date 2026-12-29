@@ -20,6 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
+from .docx_style import save_style_for_doc
 from .cleanup import (
     cleanup_interval_s,
     cleanup_jobs,
@@ -109,6 +110,7 @@ class Job:
         self.finished: float | None = None
         self.parse_s: float | None = None
         self.outputs: dict[str, str] = {}
+        self.edited = False
 
     @property
     def dir(self) -> Path:
@@ -126,6 +128,7 @@ class Job:
             "stage": self.stage, "message": self.message, "error": self.error,
             "pages": self.pages, "created": self.created, "started": self.started,
             "finished": self.finished, "parse_s": self.parse_s,
+            "edited": self.edited,
             "outputs": self.outputs,
             "has_preview": (self.out_dir / "exports" / f"{self.name}.md").exists(),
         }
@@ -158,7 +161,7 @@ class JobManager:
                 data = json.loads(jf.read_text(encoding="utf-8"))
                 job = Job(data["id"], data["name"], data.get("files", []), data.get("tier", "standard"), data.get("formats", ["md"]))
                 for k in ("status", "progress", "stage", "message", "error", "pages", "created",
-                          "started", "finished", "parse_s", "outputs"):
+                          "started", "finished", "parse_s", "outputs", "edited"):
                     setattr(job, k, data.get(k, getattr(job, k)))
                 if job.status in ("queued", "running"):
                     job.status = "failed"
@@ -305,6 +308,10 @@ class JobManager:
             )
             job.pages = info.get("pages")
             job.parse_s = info.get("parse_s")
+            try:
+                save_style_for_doc(out_dir, inputs)
+            except Exception:
+                pass
             progress_cb(88, "导出文件")
 
             exports_dir = out_dir / "exports"
@@ -596,6 +603,173 @@ def job_download(jid: str, kind: str):
     if not fp.exists():
         raise HTTPException(404, f"{kind} 尚未生成（请确认该格式已在任务中勾选）")
     return FileResponse(fp, filename=fp.name)
+
+
+# ---------------- edit / re-export / proofreading ----------------
+def _reexport_job(job: Job) -> dict:
+    """用当前 markdown（可能已编辑）重新生成 md/docx/tex 导出文件。"""
+    out_dir = job.out_dir
+    exports_dir = out_dir / "exports"
+    exports_dir.mkdir(exist_ok=True)
+    name = job.name
+    outputs: dict[str, str] = {}
+    if "md" in job.formats:
+        export_markdown(out_dir, exports_dir / f"{name}.md")
+        outputs["md"] = f"exports/{name}.md_assets.zip"
+    if "docx" in job.formats:
+        export_docx(out_dir, exports_dir / f"{name}.docx")
+        outputs["docx"] = f"exports/{name}.docx"
+    if "latex" in job.formats:
+        export_latex(out_dir, exports_dir / f"{name}.tex")
+        outputs["tex"] = f"exports/{name}.tex"
+        outputs["tex_zip"] = f"exports/{name}.tex_assets.zip"
+    for z in (f"{name}.tex_assets.zip", f"{name}_all.zip"):
+        zp = exports_dir / z
+        if zp.exists():
+            try:
+                zp.unlink()
+            except Exception:
+                pass
+    job.outputs = outputs
+    return outputs
+
+
+class MarkdownReq(BaseModel):
+    markdown: str
+
+
+@app.put("/api/jobs/{jid}/markdown")
+def update_job_markdown(jid: str, req: MarkdownReq):
+    try:
+        job = manager.get(jid)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    if job.status != "done" or not (job.out_dir / "markdown.md").exists():
+        raise HTTPException(409, "任务尚未完成，无法编辑")
+    if not req.markdown.strip():
+        raise HTTPException(400, "Markdown 内容不能为空")
+    with manager.lock:
+        md_path = job.out_dir / "exports" / f"{job.name}.md"
+        ensure_markdown(job.out_dir, md_path)
+        md_path.write_text(req.markdown, encoding="utf-8")
+        job.edited = True
+        _reexport_job(job)
+        job.save()
+    return {"ok": True, "job": job.to_dict()}
+
+
+@app.post("/api/jobs/{jid}/reset_markdown")
+def reset_job_markdown(jid: str):
+    try:
+        job = manager.get(jid)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    if not (job.out_dir / "markdown.md").exists():
+        raise HTTPException(409, "任务尚未完成")
+    with manager.lock:
+        md_path = job.out_dir / "exports" / f"{job.name}.md"
+        ensure_markdown(job.out_dir, md_path, regenerate=True)
+        job.edited = False
+        _reexport_job(job)
+        job.save()
+    return {"ok": True, "job": job.to_dict()}
+
+
+def _ensure_preview_pages(job: Job) -> tuple[Path, int]:
+    """把原始输入（PDF/多图）合成 PDF 并渲染成页面 JPG（缓存），用于原图对照。"""
+    import pymupdf
+    from .mineru_runner import merge_inputs_to_pdf
+
+    prev = job.dir / "preview"
+    prev.mkdir(parents=True, exist_ok=True)
+    pdf_path = prev / "input.pdf"
+    if not pdf_path.exists():
+        inputs = [job.dir / "inputs" / fn for fn in job.files]
+        merge_inputs_to_pdf(inputs, pdf_path)
+    doc = pymupdf.open(str(pdf_path))
+    n = doc.page_count
+    for i in range(n):
+        imgp = prev / f"page_{i}.jpg"
+        if imgp.exists():
+            continue
+        page = doc[i]
+        scale = max(1.2, min(4.0, 1100.0 / max(1.0, page.rect.width)))
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+        pix.save(str(imgp), jpg_quality=85)
+    doc.close()
+    return prev, n
+
+
+@app.get("/api/jobs/{jid}/pages")
+def job_pages(jid: str):
+    try:
+        job = manager.get(jid)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    if not job.out_dir.exists():
+        raise HTTPException(409, "任务尚未完成")
+    try:
+        _, n = _ensure_preview_pages(job)
+    except Exception as e:
+        raise HTTPException(500, f"渲染原页失败: {e}")
+    return {"count": n}
+
+
+@app.get("/api/jobs/{jid}/pages/{page}/image")
+def job_page_image(jid: str, page: int):
+    try:
+        job = manager.get(jid)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    try:
+        prev, n = _ensure_preview_pages(job)
+    except Exception as e:
+        raise HTTPException(500, f"渲染原页失败: {e}")
+    if page < 0 or page >= n:
+        raise HTTPException(404, "page out of range")
+    return FileResponse(prev / f"page_{page}.jpg")
+
+
+def _block_text(content) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        if content.get("image_path") or content.get("img_path"):
+            return "[图片] " + str(content.get("image_path") or content.get("img_path"))
+        return _block_text(content.get("content", ""))
+    if isinstance(content, list):
+        return " ".join(x for x in (_block_text(i) for i in content) if x)
+    return str(content)
+
+
+@app.get("/api/jobs/{jid}/blocks")
+def job_blocks(jid: str):
+    try:
+        job = manager.get(jid)
+    except KeyError:
+        raise HTTPException(404, "job not found")
+    mj = job.out_dir / "middle_json.json"
+    if not mj.exists():
+        raise HTTPException(404, "blocks not ready")
+    try:
+        data = json.loads(mj.read_text(encoding="utf-8"))
+    except Exception:
+        raise HTTPException(500, "无法读取 middle_json.json")
+    pages = []
+    for i, pg in enumerate(data.get("pages", [])):
+        blocks = []
+        for b in pg.get("blocks", []):
+            bbox = b.get("bbox") or [0, 0, 0, 0]
+            try:
+                bb = [float(x) for x in bbox[:4]]
+            except Exception:
+                bb = [0, 0, 0, 0]
+            txt = " ".join(_block_text(b.get("content", "")).split())[:500]
+            blocks.append({"type": b.get("type", "text"), "bbox": bb, "text": txt})
+        pages.append({"page": i, "blocks": blocks})
+    return {"pages": pages}
 
 
 # ---------------- camera (input source) ----------------

@@ -91,6 +91,25 @@
   .modal-body { flex:1; overflow:auto; padding:20px 28px; }
   .modal-body.tab-md { padding:0; }
   .md-source { margin:0; padding:18px 20px; font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; word-break:break-word; }
+  .modal-body.md-edit { padding:0; display:flex; flex-direction:column; overflow:hidden; }
+  .edit-wrap { display:flex; flex-direction:column; height:100%; min-height:0; }
+  .edit-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--line); background:#fafbfc; }
+  .md-editor { flex:1; width:100%; min-height:300px; border:none; outline:none; resize:none; padding:16px 20px;
+    font:12.5px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace; color:#111827; background:#fff; tab-size:2; }
+  .orig-wrap { display:flex; flex-direction:column; height:100%; min-height:0; }
+  .orig-toolbar { display:flex; align-items:center; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); background:#fafbfc; }
+  .orig-stage { flex:1; overflow:auto; background:#eef1f5; padding:12px; display:flex; justify-content:center; align-items:flex-start; }
+  .orig-inner { position:relative; width:min(100%, 940px); line-height:0; box-shadow:0 4px 18px rgba(15,23,42,.14); }
+  .orig-inner img { width:100%; height:auto; display:block; background:#fff; }
+  .bbox { position:absolute; border:1.5px solid rgba(37,99,235,.55); background:rgba(37,99,235,.07); cursor:pointer; box-sizing:border-box; border-radius:2px; }
+  .bbox:hover { background:rgba(37,99,235,.18); }
+  .bbox.sel { border-color:#dc2626; background:rgba(220,38,38,.16); z-index:3; }
+  .bbox[data-type="table"] { border-color:rgba(22,163,74,.7); background:rgba(22,163,74,.08); }
+  .bbox[data-type="table"].sel { border-color:#dc2626; }
+  .bbox[data-type="image"], .bbox[data-type="chart"] { border-color:rgba(217,119,6,.75); background:rgba(217,119,6,.09); }
+  .bbox[data-type="doc_title"], .bbox[data-type="paragraph_title"], .bbox[data-type="title"] { border-color:rgba(220,38,38,.65); background:rgba(220,38,38,.06); }
+  .bbox[data-type="display_formula"], .bbox[data-type="inline_formula"], .bbox[data-type="formula"] { border-color:rgba(124,58,237,.7); background:rgba(124,58,237,.08); }
+  .block-info { padding:8px 14px; font-size:12.5px; background:#fafbfc; border-top:1px solid var(--line); min-height:42px; max-height:110px; overflow:auto; white-space:pre-wrap; color:#374151; }
   .markdown-body { font-size:14.5px; line-height:1.75; color:#111827; }
   .markdown-body h1 { font-size:24px; border-bottom:1px solid var(--line); padding-bottom:8px; }
   .markdown-body h2 { font-size:20px; margin-top:28px; }
@@ -183,7 +202,8 @@
       <div class="grow"></div>
       <div class="tabs">
         <button id="tabPreview" class="active" onclick="switchTab('preview')">渲染预览</button>
-        <button id="tabMarkdown" onclick="switchTab('markdown')">Markdown 源码</button>
+        <button id="tabEdit" onclick="switchTab('edit')">编辑 Markdown</button>
+        <button id="tabOriginal" onclick="switchTab('original')">原图对照</button>
       </div>
       <button class="btn small ghost" onclick="closeModal()">关闭 ✕</button>
     </div>
@@ -319,6 +339,7 @@ function renderJobs(jobs) {
       <div class="job-head">
         <span class="job-name">${esc(j.name)}</span>
         <span class="tag tier">${esc(j.tier)}</span>
+        ${j.edited ? '<span class="tag" style="background:#fef3c7;color:#92400e">已编辑</span>' : ''}
         ${fmtTags}
         <span class="status ${j.status}">${statusText}</span>
       </div>
@@ -365,14 +386,22 @@ window.retryJob = async (id) => {
   poll();
 };
 
-// ---------- preview ----------
+// ---------- preview / edit / original ----------
+function apiFetch(url, opt) {
+  return fetch(url, opt).then(r => {
+    if (r.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
+    if (!r.ok) return r.text().then(t => { throw new Error(t.slice(0, 400)); });
+    return r;
+  });
+}
 window.openPreview = (id) => {
   state.previewJob = id; state.previewLoaded = false; state.tab = 'preview';
   state.previewHtml = ''; state.markdownText = '';
-  const title = document.querySelector(`[onclick="openPreview('${id}')"]`);
-  $('#modalTitle').textContent = title ? (title.closest('.job')?.querySelector('.job-name')?.textContent || '预览') : '预览';
+  state.pagesCount = 0; state.pageIdx = 0; state.blocks = null; state.selBlock = -1;
+  const btn = document.querySelector(`[onclick="openPreview('${id}')"]`);
+  $('#modalTitle').textContent = btn ? (btn.closest('.job')?.querySelector('.job-name')?.textContent || '预览') : '预览';
   $('#modal').classList.add('open');
-  $('#tabPreview').classList.add('active'); $('#tabMarkdown').classList.remove('active');
+  setTabButtons('preview');
   $('#modalBody').className = 'modal-body';
   $('#modalBody').innerHTML = '<div class="loading">正在渲染预览…</div>';
   loadPreview(id);
@@ -381,34 +410,162 @@ window.closeModal = () => { state.previewJob = null; $('#modal').classList.remov
 $('#modal').addEventListener('click', (e) => { if (e.target === $('#modal')) closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
+function setTabButtons(tab) {
+  $('#tabPreview').classList.toggle('active', tab === 'preview');
+  $('#tabEdit').classList.toggle('active', tab === 'edit');
+  $('#tabOriginal').classList.toggle('active', tab === 'original');
+}
+
 async function loadPreview(id) {
   try {
     const [pv, md] = await Promise.all([
-      fetch(`/api/jobs/${id}/preview`).then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t); })),
-      fetch(`/api/jobs/${id}/markdown`).then(r => r.ok ? r.text() : ''),
+      apiFetch(`/api/jobs/${id}/preview`).then(r => r.json()),
+      apiFetch(`/api/jobs/${id}/markdown`).then(r => r.text()),
     ]);
     if (state.previewJob !== id) return;
     state.previewHtml = pv.html; state.markdownText = md; state.previewLoaded = true;
     renderTab();
   } catch (e) {
-    if (state.previewJob === id) $('#modalBody').innerHTML = `<div class="error-box">预览失败：${esc(e.message)}</div>`;
+    if (state.previewJob === id) $('#modalBody').innerHTML = `<div class="error-box" style="margin:20px">预览失败：${esc(e.message)}</div>`;
   }
 }
+
+window.switchTab = (tab) => {
+  state.tab = tab; setTabButtons(tab);
+  if (!state.previewLoaded && tab === 'preview') { $('#modalBody').innerHTML = '<div class="loading">加载中…</div>'; return; }
+  renderTab();
+};
+
 function renderTab() {
-  if (!state.previewLoaded) return;
+  const id = state.previewJob;
+  if (!id) return;
   if (state.tab === 'preview') {
     $('#modalBody').className = 'modal-body';
     $('#modalBody').innerHTML = `<div class="markdown-body">${state.previewHtml}</div>`;
-  } else {
-    $('#modalBody').className = 'modal-body tab-md';
-    $('#modalBody').innerHTML = `<pre class="md-source">${esc(state.markdownText)}</pre>`;
+  } else if (state.tab === 'edit') {
+    $('#modalBody').className = 'modal-body md-edit';
+    $('#modalBody').innerHTML = `
+      <div class="edit-wrap">
+        <div class="edit-toolbar">
+          <button class="btn small primary" id="saveMdBtn">保存并重新导出</button>
+          <button class="btn small" id="resetMdBtn" title="丢弃修改，恢复为 OCR 原始识别结果">还原为原始识别</button>
+          <span class="hint" id="editStatus">修改后保存：无需重新 OCR，直接重新生成 Markdown / DOCX / LaTeX</span>
+        </div>
+        <textarea class="md-editor" id="mdEditor" spellcheck="false"></textarea>
+      </div>`;
+    $('#mdEditor').value = state.markdownText;
+    $('#saveMdBtn').onclick = saveMarkdown;
+    $('#resetMdBtn').onclick = resetMarkdown;
+  } else if (state.tab === 'original') {
+    renderOriginal();
   }
 }
-window.switchTab = (tab) => {
-  state.tab = tab;
-  $('#tabPreview').classList.toggle('active', tab === 'preview');
-  $('#tabMarkdown').classList.toggle('active', tab === 'markdown');
-  renderTab();
+
+async function saveMarkdown() {
+  const id = state.previewJob;
+  const text = $('#mdEditor').value;
+  if (!text.trim()) { $('#editStatus').textContent = '内容不能为空'; return; }
+  const btn = $('#saveMdBtn'); btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    await apiFetch(`/api/jobs/${id}/markdown`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({markdown: text}),
+    }).then(r => r.json());
+    state.markdownText = text;
+    // 重新拉取预览（html 已更新）与 markdown
+    const [pv, md] = await Promise.all([
+      apiFetch(`/api/jobs/${id}/preview`).then(r => r.json()),
+      apiFetch(`/api/jobs/${id}/markdown`).then(r => r.text()),
+    ]);
+    state.previewHtml = pv.html; state.markdownText = md; state.previewLoaded = true;
+    $('#editStatus').textContent = '✓ 已保存，Markdown / DOCX / LaTeX 已重新导出';
+    btn.disabled = false; btn.textContent = '保存并重新导出';
+    poll();
+  } catch (e) {
+    $('#editStatus').textContent = '保存失败：' + e.message;
+    btn.disabled = false; btn.textContent = '保存并重新导出';
+  }
+}
+
+async function resetMarkdown() {
+  if (!confirm('还原为 OCR 原始识别结果？当前手工修改会丢失。')) return;
+  const id = state.previewJob;
+  $('#editStatus').textContent = '正在还原…';
+  try {
+    await apiFetch(`/api/jobs/${id}/reset_markdown`, {method: 'POST'}).then(r => r.json());
+    const [pv, md] = await Promise.all([
+      apiFetch(`/api/jobs/${id}/preview`).then(r => r.json()),
+      apiFetch(`/api/jobs/${id}/markdown`).then(r => r.text()),
+    ]);
+    state.previewHtml = pv.html; state.markdownText = md; state.previewLoaded = true;
+    if ($('#mdEditor')) $('#mdEditor').value = md;
+    $('#editStatus').textContent = '✓ 已还原为原始识别结果并重新导出';
+    poll();
+  } catch (e) {
+    $('#editStatus').textContent = '还原失败：' + e.message;
+  }
+}
+
+async function loadOriginal(id) {
+  const [pg, bl] = await Promise.all([
+    apiFetch(`/api/jobs/${id}/pages`).then(r => r.json()),
+    apiFetch(`/api/jobs/${id}/blocks`).then(r => r.json()),
+  ]);
+  if (state.previewJob !== id) return;
+  state.pagesCount = pg.count || 0;
+  state.blocks = bl.pages || [];
+  renderOriginal();
+}
+
+function renderOriginal() {
+  const id = state.previewJob;
+  if (!id) return;
+  $('#modalBody').className = 'modal-body md-edit';
+  if (!state.blocks) {
+    $('#modalBody').innerHTML = '<div class="loading">正在渲染原页…</div>';
+    loadOriginal(id).catch(e => {
+      if (state.previewJob === id) $('#modalBody').innerHTML = `<div class="error-box" style="margin:20px">原页渲染失败：${esc(e.message)}</div>`;
+    });
+    return;
+  }
+  if (!state.pagesCount) { $('#modalBody').innerHTML = '<div class="loading">没有可显示的原页</div>'; return; }
+  const idx = Math.max(0, Math.min(state.pageIdx, state.pagesCount - 1));
+  const blocks = (state.blocks[idx] && state.blocks[idx].blocks) || [];
+  const boxes = blocks.map((b, i) => {
+    const [x0, y0, x1, y1] = b.bbox;
+    const style = `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0, x1 - x0) * 100}%;height:${Math.max(0, y1 - y0) * 100}%`;
+    return `<div class="bbox ${state.selBlock === i ? 'sel' : ''}" data-type="${esc(b.type)}" style="${style}" title="${esc(b.type)}" onclick="selectBlock(${i})"></div>`;
+  }).join('');
+  const sel = (state.selBlock >= 0 && blocks[state.selBlock]) ? blocks[state.selBlock] : null;
+  const info = sel ? `[${esc(sel.type)}] ${esc(sel.text || '（无文本）')}` : '点击色框查看该区块的识别文本；蓝=正文 绿=表格 橙=图片 红=标题 紫=公式';
+  $('#modalBody').innerHTML = `
+    <div class="orig-wrap">
+      <div class="orig-toolbar">
+        <button class="btn small" onclick="origPage(-1)" ${idx <= 0 ? 'disabled' : ''}>← 上一页</button>
+        <span class="hint">第 ${idx + 1} / ${state.pagesCount} 页</span>
+        <button class="btn small" onclick="origPage(1)" ${idx >= state.pagesCount - 1 ? 'disabled' : ''}>下一页 →</button>
+        <span class="hint">原图 + 版面区块（与「渲染预览 / 编辑 Markdown」对照校对）</span>
+      </div>
+      <div class="orig-stage">
+        <div class="orig-inner">
+          <img src="/api/jobs/${id}/pages/${idx}/image?t=${Date.now()}" alt="原页 ${idx + 1}">
+          ${boxes}
+        </div>
+      </div>
+      <div class="block-info" id="blockInfo">${info}</div>
+    </div>`;
+}
+window.origPage = (d) => {
+  const nxt = state.pageIdx + d;
+  if (nxt < 0 || nxt >= state.pagesCount) return;
+  state.pageIdx = nxt; state.selBlock = -1;
+  renderOriginal();
+};
+window.selectBlock = (i) => {
+  state.selBlock = (state.selBlock === i) ? -1 : i;
+  renderOriginal();
+  const el = document.querySelectorAll('.bbox')[state.selBlock];
+  if (el) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
 };
 
 // ---------- config / cleanup ----------

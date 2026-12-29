@@ -69,8 +69,8 @@ out/
 - **摄像头扫描**（需摄像头权限；采集用 OpenCV AVFoundation，无需 ffmpeg）：实时预览带文档四角框与质量标签；支持手动拍照(C)、自动连拍（翻页自动拍）；拍摄页面列表可旋转/排序/删除/清空；点「开始解析」把待解析页合并成一篇文档；也可勾选「自动解析每页」让每张拍摄立刻提交独立任务。
 
 - 拖拽/多选上传或「选择文件夹」；勾选「每个文件单独输出」则逐文件生成独立任务，否则多个文件合并为一篇文档
-- 任务队列自动解析并显示进度；完成后可「预览」（渲染效果 / Markdown 源码）并下载 Markdown 包、DOCX、LaTeX 包等
-- DOCX 默认套用中文样式模板 `templates/docx/reference.docx`（可用 `scripts/make_reference_docx.py` 重新生成）
+- 任务队列自动解析并显示进度；完成后可「预览」：渲染预览 / 编辑 Markdown（保存后无需重跑 OCR 直接重新导出 md/docx/tex，可一键还原）/ 原图对照（原页图 + 彩色版面区块，点击查看区块文本）
+- DOCX：解析后自动从原 PDF 提取字体、字号、行距、首行缩进、对齐、页面大小与页边距，生成该文档专用的参考模板（`docscan_reference.docx`）；纯图片/扫描件使用默认中文模板 `templates/docx/reference.docx`（可用 `scripts/make_reference_docx.py` 重新生成）
 - 历史任务按保留策略自动清理（默认保留 7 天、最多 100 个）：`DOCSCAN_RETENTION_DAYS`、`DOCSCAN_MAX_JOBS`、`DOCSCAN_CLEAN_INTERVAL_H`；页面「清理历史」可手动触发
 
 ### 局域网访问与访问令牌
@@ -92,4 +92,5 @@ out/
 .venv/bin/python scripts/test_n2.py    # Web API 端到端（自动起停服务）
 .venv/bin/python scripts/test_n3.py    # DOCX 模板 / 清理策略 / 鉴权 / split 批量
 .venv/bin/python scripts/test_c.py     # 摄像头输入源端到端（自动起停服务）
+.venv/bin/python scripts/test_n4.py    # 校对编辑重导出 + DOCX 排版提取
 ```

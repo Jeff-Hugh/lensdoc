@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .cleanup import cleanup_jobs, default_jobs_dir, default_max_jobs, default_retention_days
+from .docx_style import save_style_for_doc
 from .exports import export_docx, export_latex, export_markdown
 from .mineru_runner import IMAGE_EXTS, parse_to_dir
 
@@ -54,6 +55,10 @@ def _parse_one(inputs: list[Path], out_dir: Path, name: str, fmts: tuple[str, ..
         tier=args.tier, ocr_mode=args.ocr_mode, pages=args.pages,
         verbose=args.verbose,
     )
+    # 从原 PDF 提取排版风格（字体/字号/页边距/行距等），用于生成贴近原文档的 DOCX 模板
+    style = save_style_for_doc(out_dir, inputs)
+    if style:
+        info["docx_style"] = {k: style[k] for k in ("page", "margins_cm", "body") if k in style}
     exports = out_dir / "exports"
     exports.mkdir(exist_ok=True)
     produced = {}

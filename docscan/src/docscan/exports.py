@@ -43,12 +43,13 @@ def ensure_export_images(doc_dir: Path, images_dir: Path) -> None:
                 shutil.copy2(f, target)
 
 
-def ensure_markdown(doc_dir: Path, md_path: Path) -> Path:
-    """写出带 png 图片链接的 markdown（并确保同级 images/ 存在）。"""
+def ensure_markdown(doc_dir: Path, md_path: Path, regenerate: bool = False) -> Path:
+    """确保 markdown 存在并带 png 图片链接（默认保留已编辑内容；regenerate=True 从原始 markdown.md 重新生成）。"""
     md_path = Path(md_path)
     md_path.parent.mkdir(parents=True, exist_ok=True)
     ensure_export_images(doc_dir, md_path.parent / "images")
-    md_path.write_text(_md_with_png_links(doc_dir), encoding="utf-8")
+    if regenerate or not md_path.exists():
+        md_path.write_text(_md_with_png_links(doc_dir), encoding="utf-8")
     return md_path
 
 
@@ -78,7 +79,14 @@ def export_docx(doc_dir: Path, out_file: Path, reference_doc: Path | None = None
         "--resource-path", str(md.parent),
     ]
     if reference_doc is None:
-        reference_doc = DEFAULT_REFERENCE_DOCX if DEFAULT_REFERENCE_DOCX.exists() else None
+        # 优先使用按原 PDF 排版生成的参考模板（docscan_reference.docx），否则用默认模板
+        try:
+            from .docx_style import reference_for_docdir
+            reference_doc = reference_for_docdir(doc_dir)
+        except Exception:
+            reference_doc = None
+        if reference_doc is None:
+            reference_doc = DEFAULT_REFERENCE_DOCX if DEFAULT_REFERENCE_DOCX.exists() else None
     if reference_doc and Path(reference_doc).exists():
         extra += ["--reference-doc", str(Path(reference_doc))]
     pypandoc.convert_file(str(md), "docx", outputfile=str(out_file), extra_args=extra)
