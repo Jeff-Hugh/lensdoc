@@ -9,14 +9,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from docscan.docx_style import BASE_DOCX, build_reference_docx  # noqa: E402
+from docscan.docx_style import build_reference_docx, ensure_base_docx  # noqa: E402
 
 OUT = ROOT / "templates" / "docx" / "reference.docx"
 
 
 def main():
-    if not BASE_DOCX.exists():
-        raise SystemExit("缺少 templates/docx/base.docx；用 `bin/pandoc --print-default-data-file reference.docx > templates/docx/base.docx` 生成")
+    ensure_base_docx()  # 缺失时自动用 pandoc 生成 base.docx（模板为生成物，不入库）
     build_reference_docx(None, OUT)
     print("saved", OUT)
 

@@ -9,8 +9,11 @@
 cd docscan
 uv venv -p 3.12 .venv
 uv pip install --python .venv/bin/python "mineru>=4.0,<5" pypandoc pypdf pillow
-./scripts/setup_pandoc.sh          # 下载 arm64 macOS pandoc 到 bin/pandoc
+./scripts/setup_pandoc.sh          # 下载 arm64 macOS pandoc 到 bin/pandoc（不入库）
 ```
+
+- 仓库只包含核心代码与文档：`.venv/`、`bin/pandoc`、`data/`（输入/输出/任务/摄像头会话）、模型（`~/.mineru`）、生成的 DOCX 模板（`templates/docx/*.docx`）均已在 `.gitignore` 中排除。
+- DOCX 模板是生成物：首次导出/生成样式时会自动用 pandoc 生成 `templates/docx/base.docx` 与 `reference.docx`，无需手工准备。
 
 - 模型首次运行自动下载（约 1.5GB）。本网络下 HuggingFace 大文件可能卡住，建议：
   ```bash

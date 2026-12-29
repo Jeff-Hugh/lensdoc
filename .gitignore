@@ -1,7 +1,36 @@
+# ---- Python 环境与缓存 ----
 .venv/
+venv/
+env/
 __pycache__/
 *.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ---- 数据 / 模型 / 生成产物（可能很大，不入库）----
 data/models/
 data/pages/
+data/jobs/
+data/camera/
+data/inputs/
+data/outputs/
 data/*.db
+docscan/data/
+docscan/templates/docx/*.docx
+
+# ---- 工具二进制与打包产物 ----
+bin/
+docscan/bin/
+dist/
+build/
+*.dmg
+*.app/
+*.log
+
+# ---- 系统 / 编辑器 ----
 .DS_Store
+.idea/
+.vscode/

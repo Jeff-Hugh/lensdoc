@@ -86,7 +86,11 @@ def export_docx(doc_dir: Path, out_file: Path, reference_doc: Path | None = None
         except Exception:
             reference_doc = None
         if reference_doc is None:
-            reference_doc = DEFAULT_REFERENCE_DOCX if DEFAULT_REFERENCE_DOCX.exists() else None
+            try:
+                from .docx_style import ensure_default_reference
+                reference_doc = ensure_default_reference()
+            except Exception:
+                reference_doc = DEFAULT_REFERENCE_DOCX if DEFAULT_REFERENCE_DOCX.exists() else None
     if reference_doc and Path(reference_doc).exists():
         extra += ["--reference-doc", str(Path(reference_doc))]
     pypandoc.convert_file(str(md), "docx", outputfile=str(out_file), extra_args=extra)

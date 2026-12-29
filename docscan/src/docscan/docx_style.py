@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -15,6 +18,40 @@ from docx.shared import Cm, Pt, RGBColor
 ROOT = Path(__file__).resolve().parents[2]
 TPL_DIR = ROOT / "templates" / "docx"
 BASE_DOCX = TPL_DIR / "base.docx"
+DEFAULT_REFERENCE_DOCX = TPL_DIR / "reference.docx"
+
+
+def _find_pandoc() -> str | None:
+    """查找 pandoc：优先 docscan/bin/pandoc，其次 PATH 中的 pandoc。"""
+    for cand in (ROOT / "bin" / "pandoc", shutil.which("pandoc")):
+        if cand and Path(cand).exists() and os.access(cand, os.X_OK):
+            return str(cand)
+    return None
+
+
+def ensure_base_docx() -> Path:
+    """确保 templates/docx/base.docx 存在（模板是生成物，不入库）；缺失时用 pandoc 生成。"""
+    if BASE_DOCX.exists() and BASE_DOCX.stat().st_size > 0:
+        return BASE_DOCX
+    pandoc = _find_pandoc()
+    if not pandoc:
+        raise RuntimeError(
+            "缺少 docscan/bin/pandoc。请先运行 scripts/setup_pandoc.sh 安装 pandoc，"
+            "或把 pandoc 加入 PATH 后重试"
+        )
+    TPL_DIR.mkdir(parents=True, exist_ok=True)
+    with open(BASE_DOCX, "wb") as f:
+        subprocess.run([pandoc, "--print-default-data-file", "reference.docx"],
+                       stdout=f, check=True)
+    return BASE_DOCX
+
+
+def ensure_default_reference() -> Path:
+    """确保默认中文样式模板 templates/docx/reference.docx 存在（缺失时自动生成）。"""
+    if DEFAULT_REFERENCE_DOCX.exists() and DEFAULT_REFERENCE_DOCX.stat().st_size > 0:
+        return DEFAULT_REFERENCE_DOCX
+    build_reference_docx(None, DEFAULT_REFERENCE_DOCX)
+    return DEFAULT_REFERENCE_DOCX
 
 DEFAULTS = {
     "page": {"width_cm": 21.0, "height_cm": 29.7},
@@ -96,9 +133,9 @@ def add_table_borders(style):
 
 def build_reference_docx(style: dict | None, out_path: Path, base: Path | None = None) -> Path:
     """按排版风格生成 pandoc reference.docx（style=None 时用默认 A4/中文样式）。"""
-    base = Path(base or BASE_DOCX)
+    base = Path(base) if base else ensure_base_docx()
     if not base.exists():
-        raise FileNotFoundError(f"缺少 {base}；可用 `bin/pandoc --print-default-data-file reference.docx > templates/docx/base.docx` 生成")
+        base = ensure_base_docx()
     st = copy_style(DEFAULTS)
     if style:
         _deep_merge(st, style)

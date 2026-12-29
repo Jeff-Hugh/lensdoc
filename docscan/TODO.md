@@ -36,3 +36,35 @@
 ## 追加
 
 - [x] 16. DOCX 输出贴近原文件格式（按原 PDF 提取字体/字号/页边距/页面大小/行距/首行缩进/对齐，生成对应参考模板；版面后处理：标题居中、段落居右、中文首行缩进、段前间距）
+
+---
+
+## 打包与分发（方案已记录，待确认后实施）
+
+### 方案要点（2026-12 拟定）
+
+- **形态**：macOS arm64 `.app` + DMG，拖入 Applications 安装；双击启动本地服务并自动打开浏览器（`127.0.0.1`，端口被占用自动换下一个），单实例运行；退出 app 停止后端；数据目录改为 `~/Library/Application Support/docscan/`（jobs / camera / 配置 / 日志），支持从旧 `data/` 迁移。
+- **安装包不含大模型**：模型仍放 `~/.mineru/models`，由首次启动向导 / 模型管理页**按档位按需下载**（basic ≈377MB；standard 追加 VLM ≈1.2GB），默认 ModelScope 源（可切 HuggingFace）；提交任务发现模型缺失时不直接失败，而是提示体积并引导下载；用 `mineru-kit models verify` 校验。
+- **两/三种发行版（待选）**：
+  - **A. 内置运行时版（推荐）**：`.app` 内置独立 Python 3.12 + 依赖（约 1.4GB）+ pandoc（174MB）+ 代码，不含模型；DMG 约 600–800MB；打开即用，只管下模型。
+  - **B. 轻量首启下载版**：仅启动器 + uv + 锁定依赖 + 代码（DMG ≈50–100MB）；首次启动联网装依赖与 pandoc。
+  - **C. 离线完整版（可选）**：A + 离线 wheelhouse（仍不含模型）。
+- **技术要点**：普通 venv 含绝对路径不可直接打包；改用独立 Python（python-build-standalone）+ 相对路径 site-packages；pandoc 放 `Contents/Resources/bin`；`mineru-kit` 用随包 shim 调用；web/templates 随资源打包。
+- **签名与权限**：`Info.plist` 加 `NSCameraUsageDescription`（摄像头权限）；有 Apple Developer ID 则 Developer ID 签名 + notarization（venv 内 dylib/可执行文件一并签名），否则 ad-hoc 签名并在安装说明写“右键打开”；目标 macOS 14+ arm64。
+- **模板与二进制不入库**：`bin/pandoc`、`templates/docx/*.docx`、`.venv`、`data/`、模型均已 gitignore；pandoc 由 `scripts/setup_pandoc.sh` 获取，DOCX 模板首次导出时自动用 pandoc 生成。
+- **实施阶段**：P1 模型管理 API/UI + 首启向导 + 数据目录配置化（1–1.5 天）→ P2 `.app` 启动器/包骨架 + DMG 构建脚本（2 天）→ P3 签名公证/权限/迁移/干净账号测试/体积优化（1–1.5 天）→ P4 可选（独立窗口/菜单栏、自动更新、离线版）。
+
+### 打包任务
+
+- [ ] P1 模型管理页与接口（状态/按档位下载/进度/源切换/缺失拦截引导）+ 首次启动向导 + 数据目录配置化
+- [ ] P2 `.app` 启动器（单实例、端口、自动开浏览器、退出、日志）+ 内置运行时 + DMG 构建脚本
+- [ ] P3 签名/公证（如有证书）/ 摄像头权限 Info.plist / 旧数据迁移 / 安装说明 / 干净账号测试
+- [ ] P4（可选）独立窗口或菜单栏常驻、自动更新、离线 wheelhouse 版本
+
+### 打包待确认项
+
+- [ ] 发行版选型：**A 内置运行时 DMG（推荐，600–800MB）** / B 轻量首启下载（50–100MB） / 是否需要 C 离线完整版
+- [ ] 平台范围：先只做 **macOS arm64**？是否需要 Intel / Windows
+- [ ] 是否有 **Apple Developer ID** 证书（决定能否公证签名；无则右键打开说明）
+- [ ] 界面形态：启动后**打开默认浏览器**即可，还是独立窗口 / 菜单栏常驻
+- [ ] 模型默认源用 **ModelScope**？首次启动默认帮下 `basic`（377MB）还是完全由用户选档位
