@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic"}
@@ -42,7 +42,8 @@ def merge_inputs_to_pdf(inputs: list[Path], out_pdf: Path, img_dpi: int = 200) -
             for page in PdfReader(str(p)).pages:
                 writer.add_page(page)
         elif ext in IMAGE_EXTS:
-            img = Image.open(p).convert("RGB")
+            # 应用 EXIF 方向（手机/相机照片常见），否则合并成 PDF 后方向会丢
+            img = ImageOps.exif_transpose(Image.open(p)).convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="PDF", resolution=img_dpi)
             buf.seek(0)

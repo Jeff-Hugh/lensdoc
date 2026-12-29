@@ -28,6 +28,7 @@ from .cleanup import (
     default_retention_days,
 )
 import cv2
+import numpy as np
 
 from .capture.camera import CameraError
 from .capture.session import CameraSessionManager, FORMATS as CAM_FORMATS, TIERS as CAM_TIERS
@@ -675,17 +676,95 @@ def reset_job_markdown(jid: str):
     return {"ok": True, "job": job.to_dict()}
 
 
+def _apply_source_transform(img, m):
+    """按 MinerU 的 mineru_source_transforms 归一化仿射矩阵旋转/翻转原页图，使其与 blocks 坐标一致。"""
+    import numpy as np
+
+    if m is None:
+        return img
+    arr = np.asarray(m, dtype=np.float64)
+    if arr.ndim != 2 or arr.shape[0] < 2 or arr.shape[1] < 3:
+        return img
+    # MinerU 的 mineru_source_transforms 是「输出坐标 → 源坐标」的归一化映射，取逆得到源→输出
+    M3 = np.eye(3, dtype=np.float64)
+    M3[:2, :3] = arr[:2, :3]
+    try:
+        N3 = np.linalg.inv(M3)
+    except Exception:
+        return img
+    m00, m01, m02 = N3[0, 0], N3[0, 1], N3[0, 2]
+    m10, m11, m12 = N3[1, 0], N3[1, 1], N3[1, 2]
+    # 单位矩阵 / 近乎不旋转则跳过
+    if abs(m00 - 1) < 1e-3 and abs(m11 - 1) < 1e-3 and abs(m01) < 1e-3 and abs(m10) < 1e-3:
+        return img
+    h, w = img.shape[:2]
+    # 判断是否交换横纵（90°/270° 旋转）
+    swap = abs(m00) < 0.5 and abs(m11) < 0.5 and (abs(m01) > 0.5 or abs(m10) > 0.5)
+    wd, hd = (h, w) if swap else (w, h)
+    A = np.array([
+        [m00 * wd / w, m01 * wd / h, m02 * wd],
+        [m10 * hd / w, m11 * hd / h, m12 * hd],
+    ], dtype=np.float32)
+    return cv2.warpAffine(img, A, (wd, hd), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT,
+                          borderValue=(255, 255, 255))
+
+
 def _ensure_preview_pages(job: Job) -> tuple[Path, int]:
-    """把原始输入（PDF/多图）合成 PDF 并渲染成页面 JPG（缓存），用于原图对照。"""
+    """把原始输入（PDF/多图）合成 PDF 并渲染成页面 JPG（缓存），用于原图对照。
+
+    需要与 MinerU 输出的区块坐标方向一致：
+    - 图片：合并 PDF 时应用 EXIF 方向（ImageOps.exif_transpose）
+    - 任意页：应用 middle_json 中的 mineru_source_transforms（MinerU 自动纠偏/旋转后的坐标变换）
+    """
     import pymupdf
     from .mineru_runner import merge_inputs_to_pdf
 
     prev = job.dir / "preview"
     prev.mkdir(parents=True, exist_ok=True)
+    inputs = [job.dir / "inputs" / fn for fn in job.files]
+    # 输入签名（缓存失效判断）
+    sig_parts = []
+    for fp in inputs:
+        try:
+            stt = fp.stat()
+            sig_parts.append(f"{fp.name}:{stt.st_size}:{int(stt.st_mtime)}")
+        except OSError:
+            sig_parts.append(fp.name)
+    inputs_sig = "|".join(sig_parts)
+
+    # 读取 MinerU 的坐标变换表（每页一个归一化仿射矩阵）
+    transforms: dict = {}
+    try:
+        mj = job.out_dir / "middle_json.json"
+        if mj.exists():
+            mj_data = json.loads(mj.read_text(encoding="utf-8"))
+            transforms = (mj_data.get("extensions") or {}).get("mineru_source_transforms") or {}
+    except Exception:
+        transforms = {}
+
+    meta_path = prev / "meta.json"
+    meta = {}
+    if meta_path.exists():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except Exception:
+            meta = {}
+    cache_ok = (meta.get("version") == 3 and meta.get("inputs_sig") == inputs_sig
+                and meta.get("transforms") == transforms)
     pdf_path = prev / "input.pdf"
-    if not pdf_path.exists():
-        inputs = [job.dir / "inputs" / fn for fn in job.files]
+    if not cache_ok or not pdf_path.exists():
+        for f in prev.glob("page_*.jpg"):
+            try:
+                f.unlink()
+            except Exception:
+                pass
+        if pdf_path.exists():
+            try:
+                pdf_path.unlink()
+            except Exception:
+                pass
         merge_inputs_to_pdf(inputs, pdf_path)
+
     doc = pymupdf.open(str(pdf_path))
     n = doc.page_count
     for i in range(n):
@@ -695,8 +774,18 @@ def _ensure_preview_pages(job: Job) -> tuple[Path, int]:
         page = doc[i]
         scale = max(1.2, min(4.0, 1100.0 / max(1.0, page.rect.width)))
         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
-        pix.save(str(imgp), jpg_quality=85)
+        img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)[:, :, :3].copy()
+        img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        m = transforms.get(str(i)) or transforms.get(i)
+        if m is not None:
+            img = _apply_source_transform(img, m)
+        cv2.imwrite(str(imgp), img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
     doc.close()
+    try:
+        meta_path.write_text(json.dumps({"version": 3, "inputs_sig": inputs_sig,
+                                         "transforms": transforms, "count": n}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
     return prev, n
 
 

@@ -41,6 +41,14 @@
 - 实测（paper_en.pdf）：提取结果 → Times New Roman/宋体、正文 10.0pt、行距倍数 0.95、两端对齐、页面 21.59×27.94cm、左右页边距约 3.8cm、H1 20pt / H2 12pt；生成的 docx `styles.xml` 含宋体/黑体/10pt（sz=20），`sectPr` 页边距与页面尺寸与原 PDF 一致。
 - 限制：只能保留原 PDF 的可提取排版特征（正文/标题级字体字号、段落设置、页面与页边距）；无法逐字还原同段落内混排字体/颜色或表格内部复杂样式；扫描件与图片无字体元数据，使用默认模板。
 
+## 2.1 修复：原图对照未自动旋转导致区块与底图不匹配
+
+- 原因：MinerU 解析时会自动纠正页面方向（PDF 的 `/Rotate`、图片 EXIF 方向、内容本身侧放都会转正），`middle_json` 的区块坐标是**纠正后方向**的归一化坐标；而预览按原始方向渲染（PDF `/Rotate` 生效后的画面 / 未应用 EXIF 的图片像素），两者方向不一致。
+- 修复：
+  1. `merge_inputs_to_pdf` 写入图片 PDF 前先 `ImageOps.exif_transpose` 应用 EXIF 方向（同时修复了多图合并解析时丢失 EXIF 的问题）。
+  2. `_ensure_preview_pages` 读取 `middle_json.extensions.mineru_source_transforms`（MinerU 给出的每页「输出坐标 → 源坐标」归一化仿射矩阵），求逆后用 `cv2.warpAffine` 对渲染出的原页图做旋转/翻转，使其与区块坐标系完全一致；同时提升预览缓存版本（meta.json version=3），旧缓存自动失效重建。
+  3. 实测三类场景（PDF `/Rotate 90`、像素侧放图片、带 EXIF Orientation=6 的 JPG）：预览均为竖向正立，标题区块暗像素比例约 0.22（与未旋转场景一致，修复前为 0）；`scripts/test_n4.py` 已加入回归用例。
+
 ## 3. 其他
 - TODO 清单：`docscan/TODO.md`（15 项 + 追加 #16，已完成 #1、#16）。
 - 新增依赖：`pymupdf`（已写入 pyproject）。

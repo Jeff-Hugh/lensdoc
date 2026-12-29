@@ -127,6 +127,41 @@ def test_server_edit():
         assert "手工补充" not in c.get(f"{BASE}/api/jobs/{jid}/markdown").text
         print("✓ 还原为原始识别结果")
 
+        # 原图对照方向：旋转 90° 的图片 + 带 EXIF 旋转的图片，预览应与区块方向一致
+        from PIL import Image, ImageOps
+        import numpy as np, cv2
+        tmp = ROOT / "data/outputs/n4_test"; tmp.mkdir(parents=True, exist_ok=True)
+        upright = Image.open(ROOT / "data/inputs/synthetic_page.png").convert("RGB")
+        rot_plain = tmp / "rot_plain.png"
+        upright.rotate(90, expand=True).save(rot_plain)
+        rot_exif = tmp / "rot_exif.jpg"
+        exif = Image.Exif(); exif[274] = 6
+        upright.rotate(90, expand=True).save(rot_exif, quality=90, exif=exif)
+        for img_path in (rot_plain, rot_exif):
+            with open(img_path, "rb") as f:
+                rr = c.post(f"{BASE}/api/jobs",
+                            files=[("files", (img_path.name, f.read(), "image/png"))],
+                            data={"tier": "basic", "formats": "md", "name": "orient"})
+            oj = rr.json()["jobs"][0]["id"]
+            dl = time.time() + 120
+            while time.time() < dl:
+                stj = c.get(f"{BASE}/api/jobs/{oj}").json()
+                if stj["status"] in ("done", "failed"):
+                    break
+                time.sleep(0.4)
+            assert stj["status"] == "done", stj.get("error")
+            arr = cv2.imdecode(np.frombuffer(c.get(f"{BASE}/api/jobs/{oj}/pages/0/image").content, np.uint8), cv2.IMREAD_COLOR)
+            h, w = arr.shape[:2]
+            assert h > w, f"预览未自动旋转为竖向: {w}x{h}"
+            bl = c.get(f"{BASE}/api/jobs/{oj}/blocks").json()["pages"][0]["blocks"]
+            b0 = next(b for b in bl if b["type"] in ("paragraph_title", "doc_title"))
+            x0, y0, x1, y1 = b0["bbox"]
+            crop = cv2.cvtColor(arr[int(y0 * h):int(y1 * h) + 1, int(x0 * w):int(x1 * w) + 1], cv2.COLOR_BGR2GRAY)
+            dark = float((crop < 160).mean()) if crop.size else 0.0
+            assert dark > 0.08, f"{img_path.name} 区块与底图不匹配 dark={dark:.3f}"
+            print(f"✓ 原图对照自动旋转匹配：{img_path.name} → {w}x{h} 标题区块 dark={dark:.2f}")
+            c.delete(f"{BASE}/api/jobs/{oj}")
+
         c.delete(f"{BASE}/api/jobs/{jid}")
     finally:
         proc.terminate()
