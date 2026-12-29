@@ -65,6 +65,9 @@
   .empty { color:var(--muted); font-size:13px; text-align:center; padding:26px 0; grid-column:1/-1; }
   .err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:8px; padding:7px 10px; font-size:12px; margin-top:8px; display:none; }
   .hint { color:var(--muted); font-size:12px; }
+  .focus-hint { display:none; margin-top:8px; padding:7px 10px; border-radius:8px; font-size:12px;
+    background:#fffbeb; color:#92400e; border:1px solid #fde68a; }
+  .focus-hint.show { display:block; }
   .foot { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px; }
   .modal { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; z-index:50; align-items:center; justify-content:center; padding:24px; }
   .modal.open { display:flex; }
@@ -101,6 +104,7 @@
       <img id="stream" alt="摄像头预览">
     </div>
     <div class="chips" id="chips"></div>
+    <div class="focus-hint" id="focusHint"></div>
     <div class="row">
       <button class="btn primary" id="captureBtn" disabled title="快捷键 C">拍照 <span class="hint">(C)</span></button>
       <button class="btn" id="autoBtn" disabled>自动连拍</button>
@@ -202,7 +206,11 @@ $('#refreshDevices').onclick = loadDevices;
 $('#device').onchange = () => { if (camRunning) startCamera(); };
 
 // ---------- capture / auto ----------
+let lastAnalysis = null;
 async function doCapture() {
+  if (lastAnalysis && lastAnalysis.reasons && lastAnalysis.reasons.includes('blurry')) {
+    if (!confirm('当前画面清晰度不足（可能没有对上焦），仍要拍照吗？\n提示：固定焦距摄像头请把文档放远一些（约 40–60cm）。')) return;
+  }
   try {
     await jpost('/api/camera/capture', {});
     showErr('');
@@ -345,15 +353,33 @@ async function poll() {
   const chips = [];
   chips.push([camRunning ? '摄像头运行中' : '摄像头未开启', camRunning ? 'ok' : 'warn']);
   const a = st.analysis;
+  lastAnalysis = a || null;
   if (a) {
     chips.push([a.doc_present ? '已检测到文档' : '未检测到文档', a.doc_present ? 'ok' : 'warn']);
     chips.push([`覆盖率 ${Math.round(a.coverage * 100)}%`, a.coverage >= 0.25 ? 'ok' : 'warn']);
-    chips.push([`清晰度 ${Math.round(a.metrics.sharpness)}`, a.metrics.sharpness >= 60 ? 'ok' : 'bad']);
+    chips.push([`对焦/清晰度 ${Math.round(a.metrics.sharpness)}`, a.metrics.sharpness >= 120 ? 'ok' : (a.metrics.sharpness >= 60 ? 'warn' : 'bad')]);
     chips.push([`亮度 ${Math.round(a.metrics.brightness)}`, (a.metrics.brightness > 45 && a.metrics.brightness < 235) ? 'ok' : 'warn']);
     chips.push([`过曝 ${(a.metrics.overexposed * 100).toFixed(1)}%`, a.metrics.overexposed <= 0.06 ? 'ok' : 'bad']);
     chips.push([a.ok ? '可拍摄 ✓' : '不可拍摄：' + a.reasons.join(', '), a.ok ? 'ok' : 'bad']);
   }
   $('#chips').innerHTML = chips.map(([t, c]) => `<span class="chip ${c}">${esc(t)}</span>`).join('');
+  // 对焦/曝光提示（本机外接摄像头为固定焦距、不支持软件自动对焦）
+  const hint = $('#focusHint');
+  let hintText = '';
+  if (camRunning && a) {
+    const r = a.reasons || [];
+    if (r.includes('blurry')) {
+      hintText = '⚠ 对焦偏软：当前摄像头不支持软件自动对焦（固定焦距），文字发虚时请把文档放远一些（约 40–60cm），或换用支持自动对焦的摄像头（可在右上角切换设备）。';
+    } else if (r.includes('glare') || r.includes('too_bright')) {
+      hintText = '⚠ 画面过曝/反光：请避开台灯或窗户直射，或调整文档角度；过曝区域会丢失文字。';
+    } else if (r.includes('too_dark')) {
+      hintText = '⚠ 画面偏暗：请增加环境光。';
+    } else if (!a.doc_present) {
+      hintText = '请将文档平放并放入取景区域，检测到文档后会出现绿色四角框。';
+    }
+  }
+  if (hintText) { hint.textContent = hintText; hint.classList.add('show'); }
+  else { hint.textContent = ''; hint.classList.remove('show'); }
   if (st.error) showErr(st.error);
   else if (!camRunning) showErr('');
 

@@ -19,13 +19,14 @@ def document_region_metrics(gray: np.ndarray) -> dict:
     return {
         "sharpness": round(sharpness(gray), 1),
         "brightness": round(float(gray.mean()), 1),
-        "overexposed": round(float((gray >= 250).sum()) / total, 4),
+        # 真正的过曝是像素被削顶到 255；白纸正常约 240~252，不能算过曝
+        "overexposed": round(float((gray >= 254).sum()) / total, 4),
         "underexposed": round(float((gray <= 20).sum()) / total, 4),
     }
 
 
 def quality_ok(metrics: dict, *, min_sharpness: float = 60.0,
-               min_brightness: float = 45.0, max_brightness: float = 235.0,
+               min_brightness: float = 45.0, max_brightness: float = 248.0,
                max_overexposed: float = 0.06) -> tuple[bool, list[str]]:
     reasons: list[str] = []
     if metrics.get("sharpness", 0) < min_sharpness:
@@ -127,10 +128,11 @@ def enhance(page_bgr: np.ndarray) -> np.ndarray:
     norm = np.clip(img / bg * (255.0 * 0.94), 0, 255).astype(np.uint8)
     lab = cv2.cvtColor(norm, cv2.COLOR_BGR2LAB)
     l, a, b = cv2.split(lab)
-    l = cv2.createCLAHE(clipLimit=1.4, tileGridSize=(8, 8)).apply(l)
+    l = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8)).apply(l)
     norm = cv2.cvtColor(cv2.merge([l, a, b]), cv2.COLOR_LAB2BGR)
-    blur = cv2.GaussianBlur(norm, (0, 0), 1.2)
-    return cv2.addWeighted(norm, 1.35, blur, -0.35, 0)
+    # 略强的反锐化，弥补固定焦距摄像头的轻微失焦
+    blur = cv2.GaussianBlur(norm, (0, 0), 1.0)
+    return cv2.addWeighted(norm, 1.5, blur, -0.5, 0)
 
 
 def draw_quad(frame_bgr: np.ndarray, quad: np.ndarray | None, ok: bool = True) -> np.ndarray:
