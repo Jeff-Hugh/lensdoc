@@ -54,6 +54,8 @@ mkdir -p ~/.mineru && printf 'model:\n  source: modelscope\n' > ~/.mineru/config
 .venv/bin/python scripts/serve.py
 ```
 
+**双击启动（macOS）**：完成上面 1、2 步后，在访达中双击仓库根目录的 **`lensdoc.command`** 即可——会自动启动服务并打开浏览器（若 8766 被占用会自动换端口；首次双击若被系统拦截，右键 → 打开）。关闭终端窗口或按 `Ctrl+C` 停止服务。
+
 首次解析会自动下载所需模型到 `~/.mineru/models`（约 1.5GB，见「模型与档位」）。
 DOCX 模板（`templates/docx/*.docx`）是生成物，首次导出时自动用 pandoc 生成，无需手工准备。
 
@@ -239,6 +241,8 @@ cd docscan
 ```text
 .
 ├── README.md                     # 本文件
+├── LICENSE                       # MIT + No-Claude 附加条款
+├── lensdoc.command               # macOS 双击启动脚本
 ├── docscan/                      # 主程序（文档解析 + 摄像头扫描）
 │   ├── src/docscan/              # cli / server / exports / docx_style / docx_layout / cleanup / capture/*
 │   ├── web/                      # index.html（文档解析）/ camera.html（摄像头扫描）
