@@ -49,6 +49,15 @@
 - 启动方式不变：`.venv/bin/python scripts/serve.py [--host 0.0.0.0 --token xxx]`，页面顶部切换「文档解析 / 摄像头扫描」。
 - 自检：`.venv/bin/python scripts/test_c.py`。
 
+## 5.1 网络摄像头源（手机当作无线摄像头）
+
+- 摄像头来源新增「本机摄像头 / 网络 URL（手机）」：
+  - `Camera(url=...)` 支持网络源：MJPEG/RTSP 用 OpenCV(FFmpeg) 读取；URL 以 `.jpg/.png` 或包含 `shot.jpg/snapshot` 时自动切换为**快照轮询模式**（urllib 抓帧约 6fps）；后台线程仍只保留最新帧，预览/质量分析/自动连拍/抓拍/会话全部复用。
+  - 接口：`POST /api/camera/start` 接受 `{"source":"url","url":"http://..."}`；状态新增 `source_type`、`source_url`；选择持久化在 `data/camera/session.json`。
+  - 页面：「摄像头扫描」右上角新增来源下拉与 URL 输入框（运行中锁定）；显示对应手机端 App 地址提示；状态标签显示「来源：网络 URL」。
+- 实测（`scripts/test_url.py` 全过）：本地模拟手机 MJPEG 流与快照接口 → 启动、实时分析（doc_present=true）、预览流、抓拍 PNG；不可达 URL 返回明确错误。浏览器实测选择「网络 URL（手机）」填入 `http://127.0.0.1:8899/video` → 预览/引导框/状态标签正常。
+- 手机端 App 建议：Android 用 **IP Webcam**（`http://手机IP:8080/video`，快照 `/shot.jpg`）；iPhone 可用支持 MJPEG/HTTP 的 IP 摄像头 App 或 **Larix Broadcaster**（RTSP）。手机与电脑须在同一局域网。
+
 ## 6. 对焦问题排查与改进
 
 - 排查结论：默认的「摄像头 0」在系统里是 USB 模组 **UNIQUESKY_CAR_CAMERA**（系统名 Integrated Webcam）。

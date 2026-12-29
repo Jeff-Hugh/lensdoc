@@ -63,7 +63,7 @@
   .thumb .badge.running { background:rgba(217,119,6,.92); }
   .thumb .meta { display:flex; align-items:center; justify-content:space-between; padding:4px 6px; font-size:11px; color:var(--muted); }
   .empty { color:var(--muted); font-size:13px; text-align:center; padding:26px 0; grid-column:1/-1; }
-  .err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:8px; padding:7px 10px; font-size:12px; margin-top:8px; display:none; }
+  .err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:8px; padding:7px 10px; font-size:12px; margin-top:8px; display:none; white-space:pre-wrap; }
   .hint { color:var(--muted); font-size:12px; }
   .focus-hint { display:none; margin-top:8px; padding:7px 10px; border-radius:8px; font-size:12px;
     background:#fffbeb; color:#92400e; border:1px solid #fde68a; }
@@ -94,10 +94,18 @@
     <div class="row" style="justify-content:space-between;margin-bottom:10px">
       <h2 style="margin:0">实时预览</h2>
       <div class="row">
-        <select id="device" title="摄像头设备"></select>
+        <select id="sourceSel" title="摄像头来源">
+          <option value="local">本机摄像头</option>
+          <option value="url">网络 URL（手机）</option>
+        </select>
+        <select id="device" title="本机摄像头设备"></select>
         <button class="btn" id="refreshDevices" title="刷新设备列表">↻</button>
+        <input type="text" id="urlInput" placeholder="http://192.168.x.x:8080/video" style="display:none;width:235px" title="手机 IP 摄像头 App 提供的流地址">
         <button class="btn primary" id="startBtn">开启摄像头</button>
       </div>
+    </div>
+    <div class="hint" id="urlHelp" style="display:none;margin-bottom:8px">
+      手机端安装「IP Webcam」等 App 并开启本地服务，地址形如 http://手机IP:8080/video（MJPEG）或 http://手机IP:8080/shot.jpg（快照），RTSP 也可；手机与电脑需在同一局域网。
     </div>
     <div class="preview">
       <span id="previewHint">摄像头未开启。点击「开启摄像头」开始取景。</span>
@@ -159,6 +167,19 @@
 const $ = (s) => document.querySelector(s);
 let camRunning = false, autoEnabled = false, autoParse = false;
 let sessionPages = [], jobStatus = {}, streamOn = false;
+let sourceTouched = false;
+
+function isUrlSource() { return $('#sourceSel').value === 'url'; }
+function updateSourceUI() {
+  const url = isUrlSource();
+  $('#device').style.display = url ? 'none' : '';
+  $('#refreshDevices').style.display = url ? 'none' : '';
+  $('#urlInput').style.display = url ? '' : 'none';
+  $('#urlHelp').style.display = url ? 'block' : 'none';
+}
+$('#sourceSel').onchange = () => { sourceTouched = true; updateSourceUI(); };
+$('#urlInput').oninput = () => { sourceTouched = true; };
+$('#urlInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') startCamera(); });
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString('zh-CN', {hour12: false}) : ''; }
@@ -188,12 +209,22 @@ async function loadDevices() {
 }
 async function startCamera() {
   showErr('');
+  let body;
+  if (isUrlSource()) {
+    const url = $('#urlInput').value.trim();
+    if (!url) { showErr('请填写手机 IP 摄像头 App 的流地址（如 http://192.168.1.23:8080/video）'); return; }
+    if (!/^(https?:|rtsp:)\/\//i.test(url)) { showErr('URL 需以 http://、https:// 或 rtsp:// 开头'); return; }
+    body = {source: 'url', url};
+  } else {
+    const di = $('#device').value;
+    body = {device_index: di === '' ? null : Number(di)};
+  }
   $('#startBtn').disabled = true; $('#startBtn').textContent = '启动中…';
   try {
-    const di = $('#device').value;
-    await jpost('/api/camera/start', {device_index: di === '' ? null : Number(di)});
+    await jpost('/api/camera/start', body);
     showErr('');
-  } catch (e) { showErr('开启失败：' + e.message); }
+    sourceTouched = false;
+  } catch (e) { showErr('开启失败：' + e.message); $('#startBtn').textContent = '开启摄像头'; }
   finally { $('#startBtn').disabled = false; }
   poll();
 }
@@ -335,6 +366,16 @@ async function poll() {
   $('#startBtn').classList.toggle('primary', true);
   $('#captureBtn').disabled = !camRunning;
   $('#autoBtn').disabled = !camRunning;
+  // 摄像头来源同步与运行中锁定
+  if (!camRunning && !sourceTouched) {
+    $('#sourceSel').value = st.source_type === 'url' ? 'url' : 'local';
+    if (st.source_url && document.activeElement !== $('#urlInput')) $('#urlInput').value = st.source_url;
+  }
+  updateSourceUI();
+  $('#sourceSel').disabled = camRunning;
+  $('#device').disabled = camRunning;
+  $('#refreshDevices').disabled = camRunning;
+  $('#urlInput').disabled = camRunning;
   $('#autoBtn').textContent = '自动连拍：' + (autoEnabled ? '开' : '关闭');
   $('#autoBtn').classList.toggle('ok', autoEnabled);
   $('#autoInfo').textContent = camRunning && autoEnabled ? (st.auto_armed ? '搜索页面中…' : '已拍，等待翻页/移走') : '';
@@ -352,6 +393,7 @@ async function poll() {
   // chips
   const chips = [];
   chips.push([camRunning ? '摄像头运行中' : '摄像头未开启', camRunning ? 'ok' : 'warn']);
+  if (camRunning && st.source_type === 'url') chips.push(['来源：网络 URL', 'ok']);
   const a = st.analysis;
   lastAnalysis = a || null;
   if (a) {

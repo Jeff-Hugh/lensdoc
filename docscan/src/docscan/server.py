@@ -864,6 +864,8 @@ def job_blocks(jid: str):
 # ---------------- camera (input source) ----------------
 class CameraStartReq(BaseModel):
     device_index: int | None = None
+    source: str | None = None   # local | url
+    url: str | None = None
 
 
 class CameraAutoReq(BaseModel):
@@ -912,9 +914,14 @@ def camera_status():
 @app.post("/api/camera/start")
 def camera_start(req: CameraStartReq | None = None):
     try:
-        camera.start(None if req is None else req.device_index)
+        if req is not None and (req.source == "url" or (req.url and req.url.strip() and req.source != "local")):
+            camera.start(url=req.url, source="url")
+        else:
+            camera.start(None if req is None else req.device_index)
     except CameraError as e:
         raise HTTPException(500, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return camera.status()
 
 

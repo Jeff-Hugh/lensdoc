@@ -69,7 +69,7 @@ out/
 ```
 
 页面顶部可切换「文档解析」与「摄像头扫描」：
-- **摄像头扫描**（需摄像头权限；采集用 OpenCV AVFoundation，无需 ffmpeg）：实时预览带文档四角框与质量标签；支持手动拍照(C)、自动连拍（翻页自动拍）；拍摄页面列表可旋转/排序/删除/清空；点「开始解析」把待解析页合并成一篇文档；也可勾选「自动解析每页」让每张拍摄立刻提交独立任务。
+- **摄像头扫描**（本机摄像头需权限；也可选择「网络 URL（手机）」输入手机 IP 摄像头 App 的 MJPEG/快照/RTSP 地址，例如 Android「IP Webcam」的 `http://手机IP:8080/video`；采集用 OpenCV，无需 ffmpeg）：实时预览带文档四角框与质量标签；支持手动拍照(C)、自动连拍（翻页自动拍）；拍摄页面列表可旋转/排序/删除/清空；点「开始解析」把待解析页合并成一篇文档；也可勾选「自动解析每页」让每张拍摄立刻提交独立任务。
 
 - 拖拽/多选上传或「选择文件夹」；勾选「每个文件单独输出」则逐文件生成独立任务，否则多个文件合并为一篇文档
 - 任务队列自动解析并显示进度；完成后可「预览」：渲染预览 / 编辑 Markdown（保存后无需重跑 OCR 直接重新导出 md/docx/tex，可一键还原）/ 原图对照（原页图 + 彩色版面区块，点击查看区块文本）
@@ -95,5 +95,6 @@ out/
 .venv/bin/python scripts/test_n2.py    # Web API 端到端（自动起停服务）
 .venv/bin/python scripts/test_n3.py    # DOCX 模板 / 清理策略 / 鉴权 / split 批量
 .venv/bin/python scripts/test_c.py     # 摄像头输入源端到端（自动起停服务）
+.venv/bin/python scripts/test_url.py   # 网络摄像头 URL 源（本地模拟 MJPEG/快照）
 .venv/bin/python scripts/test_n4.py    # 校对编辑重导出 + DOCX 排版提取
 ```

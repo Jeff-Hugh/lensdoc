@@ -83,7 +83,13 @@ DOCX 模板（`templates/docx/*.docx`）是生成物，首次导出时自动用 
 5. **清理**：任务卡片支持删除/重试；标题栏「清理历史」按保留策略删除旧任务（默认保留 7 天、最多 100 个）
 
 #### 摄像头扫描
-1. 进入「摄像头扫描」→ 选择设备（`摄像头 0/1`，macOS 上索引以 OpenCV 枚举为准）→「开启摄像头」
+1. 进入「摄像头扫描」→ 选择摄像头来源：
+   - **本机摄像头**：选择设备（`摄像头 0/1`，macOS 上索引以 OpenCV 枚举为准）
+   - **网络 URL（手机当作无线摄像头）**：选择「网络 URL（手机）」，填入手机 IP 摄像头 App 提供的地址，例如：
+     - Android 推荐 **IP Webcam** App：手机与 Mac 连同一 Wi-Fi → 打开 App → 启动服务 → 填入 `http://手机IP:8080/video`（MJPEG 流；`http://手机IP:8080/shot.jpg` 也可，自动识别为快照模式；App 里把分辨率设为 1920×1080、关闭电池优化、保持屏幕常亮）
+     - iPhone：可用支持 MJPEG/HTTP 的 IP 摄像头 App，或用 **Larix Broadcaster**（免费）推 RTSP 流，填入 `rtsp://...` 地址（也支持 `http://` 快照）
+     - 其他支持 MJPEG/RTSP 的 App 同理（RTSP 地址也支持）
+   → 点击「开启摄像头」
 2. 预览叠加绿色四角引导框与状态标签（已检测到文档 / 覆盖率 / 对焦·清晰度 / 亮度 / 过曝 / 可拍摄）
    - 模糊、过曝、偏暗时下方会给出对应提示；模糊状态下手动拍照会二次确认
 3. **拍照**：点「拍照」或按 `C`；**自动连拍**：文档稳定且质量合格自动抓拍，翻页/移走后自动重新武装
@@ -219,6 +225,7 @@ cd docscan
 .venv/bin/python scripts/test_n3.py    # DOCX 模板 / 清理策略 / 鉴权 / split 批量
 .venv/bin/python scripts/test_n4.py    # 校对编辑重导出 / 原图方向 / DOCX 排版提取
 .venv/bin/python scripts/test_c.py     # 摄像头输入源端到端
+.venv/bin/python scripts/test_url.py   # 网络摄像头 URL 源（MJPEG / 快照，本地模拟手机）
 ```
 
 部分测试需要 `data/inputs/` 下的样例文件（`paper_en.pdf`、`scan_cn.pdf`、`synthetic_page.png` 等，未入库，可自行放入或调整测试数据路径）。
@@ -230,6 +237,7 @@ cd docscan
 - **模型下载卡住**：把模型源切到 `modelscope`（见上），或在 `~/.mineru/config.yaml` 中设置后重试。
 - **首次导出 DOCX 报缺少模板 / 找不到 pandoc**：先运行 `./scripts/setup_pandoc.sh`；模板会自动生成。
 - **摄像头列表只有「摄像头 0/1」**：macOS 上不同后端的设备名称顺序不一致，统一以 OpenCV 索引为准；可逐个切换确认。
+- **手机摄像头连不上（网络 URL）**：确认手机与 Mac 在同一 Wi-Fi/局域网、IP 与端口正确、手机 App 服务已启动、Mac 防火墙允许；先用浏览器打开 `http://手机IP:8080/` 看能否访问；MJPEG 流地址通常是 `/video` 而不是主页；快照地址可用 `/shot.jpg`。若手机端 App 只给 HTTPS 先试 `https://`。
 - **摄像头画面模糊**：本机外接摄像头为固定焦距，请把文档放到约 40–60cm 并保证光照均匀（见页面提示条）。
 - **LaTeX 无法编译**：项目只生成 `.tex` 源码，不含 TeX 发行版；中文模板为 `ctexart`，需用 `xelatex` 编译（图片在 `exports/images/`）。
 - **DOCX 与原文档仍有差异**：字体/字号/页边距/行距/首行缩进/对齐会按原 PDF 原生文本提取；扫描件与图片无字体信息，使用默认中文模板；同一段落内的混排字体和复杂表格样式无法逐字还原。

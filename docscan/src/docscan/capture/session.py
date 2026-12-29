@@ -34,7 +34,10 @@ class CameraSessionManager:
         self.analysis_ts: float = 0.0
         self.auto_enabled = False
         self.auto = AutoCapture()
-        self.settings = {"auto_parse": False, "tier": "standard", "formats": ["md", "docx", "latex"]}
+        self.source_type = "local"
+        self.source_url = ""
+        self.settings = {"auto_parse": False, "tier": "standard", "formats": ["md", "docx", "latex"],
+                         "camera_source": "local", "camera_url": ""}
         self.pages: list[dict] = []
         self.error = ""
         self.on_auto_page: Callable[[dict], None] | None = None
@@ -51,7 +54,11 @@ class CameraSessionManager:
             self.pages = [p for p in data.get("pages", []) if (self.pages_dir / p.get("file", "")).exists()]
             st = data.get("settings", {})
             if isinstance(st, dict):
-                self.settings.update({k: st[k] for k in ("auto_parse", "tier", "formats") if k in st})
+                self.settings.update({k: st[k] for k in ("auto_parse", "tier", "formats",
+                                                         "camera_source", "camera_url") if k in st})
+                if self.settings.get("camera_source") == "url":
+                    self.source_type = "url"
+                    self.source_url = str(self.settings.get("camera_url") or "")
         except Exception:
             self.pages = []
 
@@ -67,13 +74,38 @@ class CameraSessionManager:
         devs = list_devices()
         return devs[0].index if devs else None
 
-    def start(self, device_index: int | None = None) -> None:
+    def start(self, device_index: int | None = None, url: str | None = None, source: str | None = None) -> None:
+        """启动摄像头：本机设备（默认）或网络 URL（手机 IP 摄像头 App 的 MJPEG/快照/RTSP 地址）。"""
         with self.lock:
+            if url is not None or source == "url":
+                url = (url or "").strip()
+                if not url:
+                    raise CameraError("请填写摄像头 URL（例如 http://192.168.x.x:8080/video）")
+                if self.source_type == "url" and self.source_url == url and self.camera is not None and self.camera.running:
+                    return
+                if self.camera is not None:
+                    self.camera.stop()
+                    self.camera = None
+                cam = Camera(url=url)
+                cam.start()
+                self.camera = cam
+                self.device_index = None
+                self.device_name = url
+                self.source_type = "url"
+                self.source_url = url
+                self.error = ""
+                self.analysis = None
+                self.auto.reset()
+                self.settings["camera_source"] = "url"
+                self.settings["camera_url"] = url
+                self._save()
+                return
             if device_index is None:
                 device_index = self.device_index if self.device_index is not None else self.default_device()
             if device_index is None:
                 raise CameraError("未找到可用摄像头设备")
-            if self.camera is not None and self.device_index == device_index and self.camera.running:
+            if (self.source_type == "local" and self.camera is not None
+                    and self.device_index == device_index and self.camera.running):
                 return
             if self.camera is not None:
                 self.camera.stop()
@@ -83,9 +115,14 @@ class CameraSessionManager:
             self.camera = cam
             self.device_index = device_index
             self.device_name = next((d["name"] for d in self.devices() if d["index"] == device_index), str(device_index))
+            self.source_type = "local"
+            self.source_url = ""
             self.error = ""
             self.analysis = None
             self.auto.reset()
+            self.settings["camera_source"] = "local"
+            self.settings["camera_url"] = ""
+            self._save()
 
     def stop(self) -> None:
         with self.lock:
@@ -308,6 +345,8 @@ class CameraSessionManager:
                 "camera_running": running,
                 "device_index": self.device_index,
                 "device_name": self.device_name,
+                "source_type": self.source_type,
+                "source_url": self.source_url,
                 "auto_enabled": self.auto_enabled,
                 "auto_armed": self.auto.state.armed,
                 "auto_captures": self.auto.state.captures,
