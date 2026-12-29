@@ -171,7 +171,42 @@ def test_server_edit():
             proc.kill()
 
 
+def test_layout_formatting():
+    """版面提示后处理：标题居中、段落居右、首行缩进、段前间距。"""
+    import json, re, shutil
+    from docscan.exports import export_docx
+
+    d = Path("/tmp/docscan_layout_test")
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    (d / "markdown.md").write_text(
+        "# 项目报告\n\n本系统使用摄像头作为文档扫描仪，将拍摄到的纸质文档自动识别为文本并保持原有排版。\n\n"
+        "这是第二段正文内容，用来验证首行缩进以及段落间距设置。\n\n二〇二六年十二月\n", encoding="utf-8")
+    sc = {"pages": [{"page_idx": 0, "blocks": [
+        {"type": "doc_title", "bbox": [0.34, 0.05, 0.66, 0.08], "content": "项目报告"},
+        {"type": "text", "bbox": [0.08, 0.12, 0.92, 0.18],
+         "content": "本系统使用摄像头作为文档扫描仪，将拍摄到的纸质文档自动识别为文本并保持原有排版。"},
+        {"type": "text", "bbox": [0.08, 0.24, 0.92, 0.30],
+         "content": "这是第二段正文内容，用来验证首行缩进以及段落间距设置。"},
+        {"type": "text", "bbox": [0.72, 0.40, 0.92, 0.43], "content": "二〇二六年十二月"},
+    ]}], "extensions": {"docvortex_layout": {"pages": [
+        {"page_idx": 0, "width_pt": 595, "height_pt": 842}]}}}
+    (d / "structured_content.json").write_text(json.dumps(sc, ensure_ascii=False), encoding="utf-8")
+    out = d / "out.docx"
+    export_docx(d, out)
+    with zipfile.ZipFile(out) as z:
+        doc = z.read("word/document.xml").decode()
+    paras = [p for p in re.findall(r'<w:p>.*?</w:p>', doc, re.S) if re.search(r'<w:t', p)]
+    assert len(paras) == 4, len(paras)
+    assert 'w:pStyle w:val="Heading1"' in paras[0] and '<w:jc w:val="center"/>' in paras[0]
+    assert '<w:ind w:firstLine="440"/>' in paras[1]
+    assert '<w:ind w:firstLine="440"/>' in paras[2] and '<w:spacing w:before=' in paras[2]
+    assert '<w:jc w:val="right"/>' in paras[3] and '<w:ind w:firstLine="0"/>' in paras[3]
+    print("✓ 版面后处理：标题居中 / 段落居右 / 中文首行缩进 / 段前间距")
+
+
 if __name__ == "__main__":
     test_style()
+    test_layout_formatting()
     test_server_edit()
     print("ALL N4 TESTS PASSED")

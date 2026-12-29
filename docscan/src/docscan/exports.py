@@ -90,6 +90,26 @@ def export_docx(doc_dir: Path, out_file: Path, reference_doc: Path | None = None
     if reference_doc and Path(reference_doc).exists():
         extra += ["--reference-doc", str(Path(reference_doc))]
     pypandoc.convert_file(str(md), "docx", outputfile=str(out_file), extra_args=extra)
+    # 用版面数据校正对齐/首行缩进/段前间距（Markdown 无法表达的部分）
+    try:
+        from .docx_layout import apply_docx_layout
+        body_size = 11.0
+        default_indent: float | None = None
+        sf = Path(doc_dir) / "docscan_style.json"
+        if sf.exists():
+            import json as _json
+            try:
+                st = _json.loads(sf.read_text(encoding="utf-8"))
+                body = st.get("body") or {}
+                body_size = float(body.get("size_pt") or 11.0)
+                if body.get("first_line_indent_pt") is not None:
+                    default_indent = float(body["first_line_indent_pt"])
+            except Exception:
+                pass
+        apply_docx_layout(out_file, Path(doc_dir), body_size_pt=body_size,
+                          default_indent_pt=default_indent)
+    except Exception:
+        pass
     return out_file
 
 

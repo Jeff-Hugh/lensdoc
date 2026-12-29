@@ -22,10 +22,10 @@ DEFAULTS = {
     "body": {
         "latin_font": "Times New Roman", "east_font": "宋体", "size_pt": 11.0,
         "color": "#1F2937", "line_spacing": 1.45, "space_after_pt": 6.0,
-        "first_line_indent_pt": 0.0, "alignment": "left",
+        "first_line_indent_pt": 22.0, "alignment": "justify",
     },
     "headings": {
-        "1": {"size_pt": 18.0, "latin_font": "Arial", "east_font": "黑体", "bold": True, "alignment": "left"},
+        "1": {"size_pt": 18.0, "latin_font": "Arial", "east_font": "黑体", "bold": True, "alignment": "center"},
         "2": {"size_pt": 15.0, "latin_font": "Arial", "east_font": "黑体", "bold": True, "alignment": "left"},
         "3": {"size_pt": 13.0, "latin_font": "Arial", "east_font": "黑体", "bold": True, "alignment": "left"},
         "4": {"size_pt": 12.0, "latin_font": "Arial", "east_font": "黑体", "bold": True, "alignment": "left"},
