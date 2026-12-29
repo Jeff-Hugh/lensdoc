@@ -65,9 +65,6 @@ class CameraSessionManager:
 
     def default_device(self) -> int | None:
         devs = list_devices()
-        for d in devs:
-            if "Integrated" in d.name:
-                return d.index
         return devs[0].index if devs else None
 
     def start(self, device_index: int | None = None) -> None:

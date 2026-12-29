@@ -35,13 +35,21 @@
 - **浏览器实测（Orca 内置浏览器）**：打开 `/camera` → 点击开启摄像头 → 预览实时显示桌面文档，绿色四角框贴合页面，状态标签「摄像头运行中 / 已检测到文档 / 覆盖率 54% / 清晰度 186 / 亮度 184 / 过曝 0.0% / 可拍摄 ✓」；点击拍照后右侧出现页面缩略图（#1），「开始解析（1 页）」可用。
 - **回归**：`test_n2.py`、`test_n3.py` 全部通过。
 
-## 4. 依赖与启动
+## 4. 修复：预览停在第一帧（已解决）
 
-- docscan 新增依赖：`opencv-python-headless`（已写入 pyproject）；系统需有 `ffmpeg`（本机已有）；macOS 摄像头权限对当前终端已授权。
+- 现象：打开摄像头后预览只显示一帧，画面不更新。
+- 原因：原采集走 `ffmpeg -f avfoundation -video_size 1920x1080 -f rawvideo` 管道；在本机 ffmpeg 9.0.2 + 该摄像头 1920x1080 模式下，ffmpeg 会把同一帧高速重复输出（实测 4s 内 59 帧字节完全相同；1280x720 下正常），导致画面冻结。
+- 修复：采集改用 **OpenCV AVFoundation 后端**（`cv2.VideoCapture(idx, CAP_AVFOUNDATION)` + 后台线程读帧），1080p 下帧持续更新；实测 3s 流内 41 帧全部不同（约 13fps 预览）。
+- 设备枚举同时改为 OpenCV 索引探测（显示为「摄像头 0 / 摄像头 1」）：macOS 上 ffmpeg/AVFoundation 的名称顺序与 OpenCV 索引不一致且会变化（曾出现选「Integrated Webcam」实际打开笔记本自带相机），改后不再错配。
+- 附带：启动支持分辨率回退（1920×1080 → 1280×720 → 640×480），不再依赖 ffmpeg。
+
+## 5. 依赖与启动
+
+- docscan 新增依赖：`opencv-python-headless`（已写入 pyproject）；无需 ffmpeg；macOS 摄像头权限对当前终端已授权。
 - 启动方式不变：`.venv/bin/python scripts/serve.py [--host 0.0.0.0 --token xxx]`，页面顶部切换「文档解析 / 摄像头扫描」。
 - 自检：`.venv/bin/python scripts/test_c.py`。
 
-## 5. 已知限制 / 后续
+## 6. 已知限制 / 后续
 
 - 页面方向仍为手动旋转 90°（自动方向判定未做）。
 - 四角检测在杂乱背景下可能失败 → 失败时保存整帧（不裁切）并在结果中标记 `warped=false`；后续可加学习模型或更强的几何校验。
