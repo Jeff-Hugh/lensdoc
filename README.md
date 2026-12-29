@@ -1,9 +1,9 @@
-# docscan · 本地文档扫描与解析
+# lansdoc · 本地文档扫描与解析
 
-用摄像头或文件作为扫描仪，把 **PDF / 图片** 解析成 **Markdown / DOCX / LaTeX**，尽量保留原文档的版面、段落、表格、公式与图片。
+**lansdoc** 是一个本地文档扫描与解析工具：用摄像头或文件作为扫描仪，把 **PDF / 图片** 解析成 **Markdown / DOCX / LaTeX**，尽量保留原文档的版面、段落、表格、公式与图片。
 全部推理在本地完成（支持 Apple Silicon GPU），**文档不上传云端**。
 
-> 主程序在 [`docscan/`](docscan/)，仓库根目录的 `src/`、`web/`、`docs/M0_REPORT.md`、`docs/M1_REPORT.md` 是早期「摄像头扫描」原型（trumpetfish），其能力已整合进 docscan。
+> 项目名 **lansdoc**，主程序目录为 [`docscan/`](docscan/)（命令行入口仍为 `scripts/docscan.py`、Python 包名为 `docscan`）。仓库根目录的 `src/`、`web/`、`docs/M0_REPORT.md`、`docs/M1_REPORT.md` 是早期「摄像头扫描」原型（trumpetfish），其能力已整合进 docscan。
 
 ---
 
@@ -36,8 +36,8 @@
 ## 快速开始
 
 ```bash
-git clone <你的仓库地址> docscan-project
-cd docscan-project/docscan
+git clone https://github.com/Jeff-Hugh/lansdoc.git
+cd lansdoc/docscan
 
 # 1) 创建 Python 3.12 虚拟环境并安装依赖（依赖清单见 docscan/pyproject.toml）
 uv venv -p 3.12 .venv
@@ -254,7 +254,7 @@ cd docscan
 - `docscan/docs/`：N0 MinerU 选型、N1 CLI 与导出、N2 Web、N3 批量/模板/清理/鉴权、N4 校对编辑与 DOCX 排版、C 摄像头接入、以及 `TODO.md` 中的打包方案。
 ## 许可证
 
-本项目采用 **MIT 许可证 + No-Claude 附加条款**，全文见 [`LICENSE`](LICENSE)。
+lansdoc 采用 **MIT 许可证 + No-Claude 附加条款**，全文见 [`LICENSE`](LICENSE)。
 
 - 基础部分为标准 MIT 许可证（允许使用、复制、修改、合并、发布、分发、再许可和销售）。
 - 附加条款：不得将本软件或其衍生作品用于训练、微调、评测、运行 Claude 或 Anthropic 提供的任何 AI 模型/服务；也不得使用 Claude 或 Anthropic 的任何 AI 服务编写、生成、修改或复现本软件或其衍生作品。
