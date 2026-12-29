@@ -252,7 +252,13 @@ cd docscan
 ```
 
 - `docscan/docs/`：N0 MinerU 选型、N1 CLI 与导出、N2 Web、N3 批量/模板/清理/鉴权、N4 校对编辑与 DOCX 排版、C 摄像头接入、以及 `TODO.md` 中的打包方案。
-- 仓库暂未添加 `LICENSE`，公开发布前请按需要选择许可证。
+## 许可证
+
+本项目采用 **MIT 许可证 + No-Claude 附加条款**，全文见 [`LICENSE`](LICENSE)。
+
+- 基础部分为标准 MIT 许可证（允许使用、复制、修改、合并、发布、分发、再许可和销售）。
+- 附加条款：不得将本软件或其衍生作品用于训练、微调、评测、运行 Claude 或 Anthropic 提供的任何 AI 模型/服务；也不得使用 Claude 或 Anthropic 的任何 AI 服务编写、生成、修改或复现本软件或其衍生作品。
+- 说明：因包含附加条款，该许可证并非严格意义上的 OSI 标准 MIT（GitHub 可能显示为自定义许可证）；如需完全 OSI MIT，删除 `LICENSE` 中「Additional term: No Claude」一段即可。
 
 ---
 

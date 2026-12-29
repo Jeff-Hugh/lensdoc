@@ -1,6 +1,7 @@
 [project]
 name = "trumpetfish"
 version = "0.1.0"
+license = { text = "MIT with No-Claude additional term (see LICENSE)" }
 description = "Camera document scanner with local layout-preserving OCR"
 requires-python = ">=3.11,<3.13"
 dependencies = [
