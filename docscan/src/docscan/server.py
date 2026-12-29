@@ -12,11 +12,12 @@ import threading
 import time
 import uuid
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .cleanup import (
@@ -25,6 +26,10 @@ from .cleanup import (
     default_max_jobs,
     default_retention_days,
 )
+import cv2
+
+from .capture.camera import CameraError
+from .capture.session import CameraSessionManager, FORMATS as CAM_FORMATS, TIERS as CAM_TIERS
 from .exports import export_docx, export_latex, export_markdown, ensure_markdown
 from .mineru_runner import IMAGE_EXTS, parse_to_dir
 
@@ -335,8 +340,28 @@ class JobManager:
 
 
 manager = JobManager()
+camera = CameraSessionManager(ROOT / "data" / "camera")
 
-app = FastAPI(title="docscan")
+
+def _auto_submit_page(rec: dict) -> None:
+    """auto_parse 开启时：拍摄的页面立即提交一个解析任务。"""
+    p = camera.page_path(rec["id"])
+    st = camera.settings
+    name = "scan-" + time.strftime("%Y%m%d-%H%M%S")
+    jobs = manager.submit([(p.name, p.read_bytes())], st["tier"], list(st["formats"]), name)
+    job = jobs[0]
+    camera.mark_submitted(rec["id"], job.id, job.name)
+
+
+camera.on_auto_page = _auto_submit_page
+
+@asynccontextmanager
+async def lifespan(app):
+    yield
+    camera.stop()
+
+
+app = FastAPI(title="docscan", lifespan=lifespan)
 
 
 # ---------------- auth middleware ----------------
@@ -571,3 +596,177 @@ def job_download(jid: str, kind: str):
     if not fp.exists():
         raise HTTPException(404, f"{kind} 尚未生成（请确认该格式已在任务中勾选）")
     return FileResponse(fp, filename=fp.name)
+
+
+# ---------------- camera (input source) ----------------
+class CameraStartReq(BaseModel):
+    device_index: int | None = None
+
+
+class CameraAutoReq(BaseModel):
+    enabled: bool
+
+
+class CameraSettingsReq(BaseModel):
+    auto_parse: bool | None = None
+    tier: str | None = None
+    formats: list[str] | None = None
+
+
+class CameraRotateReq(BaseModel):
+    angle: int = 90
+
+
+class CameraReorderReq(BaseModel):
+    ids: list[str]
+
+
+class CameraClearReq(BaseModel):
+    pending_only: bool = False
+
+
+class CameraParseReq(BaseModel):
+    name: str = ""
+    tier: str | None = None
+    formats: list[str] | None = None
+
+
+@app.get("/camera", response_class=HTMLResponse)
+def camera_page():
+    return FileResponse(WEB_DIR / "camera.html")
+
+
+@app.get("/api/camera/devices")
+def camera_devices():
+    return camera.devices()
+
+
+@app.get("/api/camera/status")
+def camera_status():
+    return camera.status()
+
+
+@app.post("/api/camera/start")
+def camera_start(req: CameraStartReq | None = None):
+    try:
+        camera.start(None if req is None else req.device_index)
+    except CameraError as e:
+        raise HTTPException(500, str(e))
+    return camera.status()
+
+
+@app.post("/api/camera/stop")
+def camera_stop():
+    camera.stop()
+    return camera.status()
+
+
+@app.post("/api/camera/auto")
+def camera_auto(req: CameraAutoReq):
+    camera.set_auto(req.enabled)
+    return camera.status()
+
+
+@app.post("/api/camera/settings")
+def camera_settings(req: CameraSettingsReq):
+    try:
+        camera.set_settings(auto_parse=req.auto_parse, tier=req.tier, formats=req.formats)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return camera.status()
+
+
+@app.get("/api/camera/stream")
+def camera_stream():
+    boundary = b"--frame"
+
+    def gen():
+        while True:
+            vis = camera.annotated_frame()
+            if vis is None:
+                time.sleep(0.08)
+                continue
+            ok, jpg = cv2.imencode(".jpg", vis, [cv2.IMWRITE_JPEG_QUALITY, 72])
+            if ok:
+                yield boundary + b"\r\nContent-Type: image/jpeg\r\n\r\n" + jpg.tobytes() + b"\r\n"
+            time.sleep(0.06)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.post("/api/camera/capture")
+def camera_capture():
+    try:
+        rec = camera.capture(auto=False)
+    except Exception as e:
+        raise HTTPException(500, str(e))
+    return rec
+
+
+@app.get("/api/camera/session")
+def camera_session():
+    return camera.list_pages()
+
+
+@app.get("/api/camera/session/{pid}/image")
+def camera_page_image(pid: str):
+    try:
+        fp = camera.page_path(pid)
+    except KeyError:
+        raise HTTPException(404, "page not found")
+    return FileResponse(fp)
+
+
+@app.post("/api/camera/session/{pid}/rotate")
+def camera_page_rotate(pid: str, req: CameraRotateReq):
+    try:
+        return camera.rotate(pid, req.angle)
+    except KeyError:
+        raise HTTPException(404, "page not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/camera/session/{pid}")
+def camera_page_delete(pid: str):
+    if not camera.delete(pid):
+        raise HTTPException(404, "page not found")
+    return {"ok": True}
+
+
+@app.post("/api/camera/session/reorder")
+def camera_session_reorder(req: CameraReorderReq):
+    return camera.reorder(req.ids)
+
+
+@app.post("/api/camera/session/clear")
+def camera_session_clear(req: CameraClearReq | None = None):
+    n = camera.clear(pending_only=bool(req and req.pending_only))
+    return {"removed": n, "pages": camera.list_pages()}
+
+
+@app.post("/api/camera/parse")
+def camera_parse(req: CameraParseReq):
+    pending = camera.pending_pages()
+    if not pending:
+        raise HTTPException(400, "没有待解析的页面（请先拍照，或已有页面都已提交解析）")
+    tier = req.tier or camera.settings.get("tier", "standard")
+    formats = req.formats or list(camera.settings.get("formats", ["md", "docx", "latex"]))
+    if tier not in TIERS:
+        raise HTTPException(400, f"未知档位: {tier}")
+    fmts = [f for f in formats if f in FORMATS]
+    if not fmts:
+        raise HTTPException(400, "至少选择一种导出格式")
+    name = req.name.strip() or ("scan-" + time.strftime("%Y%m%d-%H%M%S"))
+    data: list[tuple[str, bytes]] = []
+    for p in pending:
+        fp = camera.page_path(p["id"])
+        data.append((fp.name, fp.read_bytes()))
+    try:
+        jobs = manager.submit(data, tier, fmts, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    job = jobs[0]
+    for p in pending:
+        camera.mark_submitted(p["id"], job.id, job.name)
+    return {"job": job.to_dict(), "pages": len(pending), "name": job.name}

@@ -65,6 +65,9 @@ out/
 .venv/bin/python scripts/serve.py      # 打开 http://127.0.0.1:8766
 ```
 
+页面顶部可切换「文档解析」与「摄像头扫描」：
+- **摄像头扫描**（需系统 `ffmpeg` + 摄像头权限）：实时预览带文档四角框与质量标签；支持手动拍照(C)、自动连拍（翻页自动拍）；拍摄页面列表可旋转/排序/删除/清空；点「开始解析」把待解析页合并成一篇文档；也可勾选「自动解析每页」让每张拍摄立刻提交独立任务。
+
 - 拖拽/多选上传或「选择文件夹」；勾选「每个文件单独输出」则逐文件生成独立任务，否则多个文件合并为一篇文档
 - 任务队列自动解析并显示进度；完成后可「预览」（渲染效果 / Markdown 源码）并下载 Markdown 包、DOCX、LaTeX 包等
 - DOCX 默认套用中文样式模板 `templates/docx/reference.docx`（可用 `scripts/make_reference_docx.py` 重新生成）
@@ -88,4 +91,5 @@ out/
 .venv/bin/python scripts/test_n1.py    # 导出层
 .venv/bin/python scripts/test_n2.py    # Web API 端到端（自动起停服务）
 .venv/bin/python scripts/test_n3.py    # DOCX 模板 / 清理策略 / 鉴权 / split 批量
+.venv/bin/python scripts/test_c.py     # 摄像头输入源端到端（自动起停服务）
 ```

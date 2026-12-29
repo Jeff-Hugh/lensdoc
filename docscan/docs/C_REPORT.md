@@ -1,0 +1,51 @@
+# docscan 摄像头输入源（C 阶段）报告
+
+按确认的方案 A 实现：摄像头采集融合进 docscan（顶部导航「文档解析 / 摄像头扫描」切换），默认「先拍完检查再解析」，自动解析做成开关，保留我们自己的矫正+增强预处理，页面旋转先手动。
+
+## 1. 新增模块
+
+| 文件 | 说明 |
+| --- | --- |
+| `src/docscan/capture/camera.py` | ffmpeg avfoundation 采集（1920×1080@30，后台线程保留最新帧）、设备枚举、启动失败提示 |
+| `src/docscan/capture/auto_capture.py` | 自动连拍翻页状态机（稳定好页→抓拍→等待翻页/移走→重新武装） |
+| `src/docscan/capture/preprocess.py` | 质量指标（清晰度/亮度/过曝/覆盖率）、四角检测（Canny+白纸掩码）、透视矫正、阴影/偏色平场校正+CLAHE+反锐化、预览叠加 |
+| `src/docscan/capture/session.py` | 摄像头会话管理：按需启停、实时分析线程、自动连拍、待解析页面列表（`data/camera/session.json` + `pages/*.png` 持久化）、旋转/排序/删除/清空/标记已提交、自动解析回调 |
+| `web/camera.html` | 摄像头扫描页面：MJPEG 预览 + 质量标签、设备选择、开启/关闭、拍照(C)、自动连拍、自动解析开关、档位与导出格式、待解析页面缩略图（预览大图/旋转/上下移/删除）、名称 + 开始解析 + 清空 |
+| `scripts/test_c.py` | 端到端自检（起服务 → 开摄像头 → MJPEG → 拍照 → 旋转/排序 → 合并解析 → 自动解析 → 自动连拍 → 关闭） |
+
+## 2. 服务端接口（全部受现有令牌鉴权保护）
+
+`GET /camera`、`GET /api/camera/devices`、`GET /api/camera/status`、`POST /api/camera/start`、`POST /api/camera/stop`、`POST /api/camera/auto`、`POST /api/camera/settings`、`GET /api/camera/stream`（MJPEG）、`POST /api/camera/capture`、`GET /api/camera/session`、`GET /api/camera/session/{id}/image`、`POST /api/camera/session/{id}/rotate`、`DELETE /api/camera/session/{id}`、`POST /api/camera/session/reorder`、`POST /api/camera/session/clear`、`POST /api/camera/parse`。
+
+- **自动解析开关**（`/api/camera/settings` 的 `auto_parse`，持久化在 session.json）：
+  - 关闭（默认）：拍摄页面进入右侧待解析列表，检查/旋转/排序后点「开始解析」→ 全部待解析页按顺序合并为一个 docscan 任务（复用 MinerU + 导出）；已提交页保留在列表并显示任务状态徽标。
+  - 开启：每拍一张立即以当前档位/格式提交一个独立解析任务（名称 `scan-时间`），页面记录 `job_id`，徽标实时显示 排队/解析中/已解析/失败。
+- 摄像头按需启动：只在点击「开启摄像头」时占用设备；服务关闭时自动停止摄像头。
+- 复用既有任务队列、预览、下载、清理与令牌鉴权；`/camera` 页面同样需要登录（开启令牌时）。
+
+## 3. 实测
+
+- **`scripts/test_c.py` 全过**：
+  - `/camera` 页面可访问；设备列表 `[0] Integrated Webcam`、`[1] MacBook Pro 相机`、`[2] 桌上视角相机`
+  - 开启摄像头 → 实时分析（实测画面：doc_present=true, coverage=0.545, ok=true）→ MJPEG 流可读
+  - 手动拍照生成 PNG（带四角检测时的矫正页 1290×903）；旋转 90° 宽高互换；排序生效；导出接口正常
+  - 2 页合并提交 → 任务完成（basic 档 6.7s），页面标记 job_id；无待解析页时返回 400
+  - 自动解析开关开启 → 拍照即得到 job_id 并完成
+  - 自动连拍开启 → 稳定后自动抓 1 页，然后等待翻页/移走
+- **浏览器实测（Orca 内置浏览器）**：打开 `/camera` → 点击开启摄像头 → 预览实时显示桌面文档，绿色四角框贴合页面，状态标签「摄像头运行中 / 已检测到文档 / 覆盖率 54% / 清晰度 186 / 亮度 184 / 过曝 0.0% / 可拍摄 ✓」；点击拍照后右侧出现页面缩略图（#1），「开始解析（1 页）」可用。
+- **回归**：`test_n2.py`、`test_n3.py` 全部通过。
+
+## 4. 依赖与启动
+
+- docscan 新增依赖：`opencv-python-headless`（已写入 pyproject）；系统需有 `ffmpeg`（本机已有）；macOS 摄像头权限对当前终端已授权。
+- 启动方式不变：`.venv/bin/python scripts/serve.py [--host 0.0.0.0 --token xxx]`，页面顶部切换「文档解析 / 摄像头扫描」。
+- 自检：`.venv/bin/python scripts/test_c.py`。
+
+## 5. 已知限制 / 后续
+
+- 页面方向仍为手动旋转 90°（自动方向判定未做）。
+- 四角检测在杂乱背景下可能失败 → 失败时保存整帧（不裁切）并在结果中标记 `warped=false`；后续可加学习模型或更强的几何校验。
+- 自动连拍依赖画面出现质量合格且可检测到的文档；光线差/无文档时不会触发（预览标签会提示原因）。
+- 单摄像头单会话；局域网多用户同时访问时后开启者会抢占设备，后续可做占用提示与排队。
+- 自动解析按每页独立建任务；若想「连拍多页再自动合并」可后续增加自动分组逻辑。
+- 摄像头会话页面保存在 `data/camera/pages/`，目前需手动清空（未纳入 7 天清理策略）。

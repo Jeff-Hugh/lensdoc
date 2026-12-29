@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docscan · 摄像头扫描</title>
+<style>
+  :root { --bg:#f4f6f9; --panel:#fff; --line:#e3e8ef; --text:#1f2937; --muted:#6b7280;
+    --accent:#2563eb; --accent-soft:#eff6ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; --radius:12px; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 24px; background:var(--panel);
+    border-bottom:1px solid var(--line); position:sticky; top:0; z-index:10; }
+  header h1 { font-size:17px; margin:0; font-weight:700; }
+  header .sub { color:var(--muted); font-size:12px; }
+  .nav { display:flex; gap:4px; background:#f3f4f6; border-radius:9px; padding:3px; }
+  .nav a { padding:5px 14px; border-radius:7px; text-decoration:none; color:var(--muted); font-size:13px; font-weight:500; }
+  .nav a.active { background:#fff; color:var(--text); font-weight:600; box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .grow { flex:1; }
+  main { max-width:1240px; margin:0 auto; padding:16px 16px 50px; display:grid; grid-template-columns: 1.25fr 1fr; gap:14px; align-items:start; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px;
+    box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  .card h2 { font-size:14px; margin:0 0 10px; font-weight:600; }
+  .preview { background:#0b0f14; border-radius:10px; overflow:hidden; aspect-ratio:16/9; display:flex; align-items:center;
+    justify-content:center; color:#8b98a9; font-size:13px; }
+  .preview img { width:100%; height:100%; object-fit:contain; display:none; }
+  .preview img.on { display:block; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+  .chip { padding:3px 9px; border-radius:999px; background:#f3f4f6; color:var(--muted); font-size:12px; }
+  .chip.ok { color:#0b1a12; background:#86efac; }
+  .chip.warn { color:#2a1c00; background:#fcd34d; }
+  .chip.bad { color:#2a0000; background:#fca5a5; }
+  .row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  button.btn, a.btn { border:1px solid var(--line); background:#fff; color:var(--text); border-radius:8px; padding:7px 13px;
+    font-size:13px; cursor:pointer; font-weight:500; text-decoration:none; display:inline-block; line-height:1.5; }
+  button.btn:hover { border-color:var(--accent); color:var(--accent); }
+  button.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.btn.primary:hover { background:#1d4ed8; color:#fff; }
+  button.btn.ok { background:var(--ok); border-color:var(--ok); color:#fff; }
+  button.btn.small { padding:4px 9px; font-size:12px; }
+  button.btn.ghost { border-color:transparent; background:transparent; color:var(--muted); }
+  button.btn.ghost:hover { background:#f3f4f6; color:var(--text); }
+  button.btn:disabled { opacity:.45; cursor:default; }
+  .iconbtn { border:none; background:transparent; cursor:pointer; color:var(--muted); padding:2px 5px; border-radius:6px; font-size:13px; }
+  .iconbtn:hover { background:#e5e7eb; color:var(--text); }
+  .iconbtn:disabled { opacity:.3; cursor:default; }
+  select, input[type=text] { border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:13px;
+    color:var(--text); background:#fff; outline:none; }
+  select:focus, input[type=text]:focus { border-color:var(--accent); }
+  .field { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+  .field label { display:flex; align-items:center; gap:4px; cursor:pointer; color:var(--text); }
+  .divider { height:1px; background:var(--line); margin:12px 0; }
+  .pages { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; max-height:52vh; overflow:auto; align-content:start; }
+  .thumb { background:#f9fafb; border:1px solid var(--line); border-radius:8px; overflow:hidden; position:relative; }
+  .thumb img { width:100%; aspect-ratio:3/4; object-fit:cover; display:block; background:#fff; cursor:zoom-in; }
+  .thumb .num { position:absolute; left:6px; top:6px; background:rgba(15,23,42,.72); color:#fff; font-size:11px;
+    padding:1px 6px; border-radius:6px; }
+  .thumb .badge { position:absolute; right:6px; top:6px; font-size:10px; padding:1px 6px; border-radius:6px;
+    background:rgba(37,99,235,.9); color:#fff; }
+  .thumb .badge.done { background:rgba(22,163,74,.92); }
+  .thumb .badge.failed { background:rgba(220,38,38,.92); }
+  .thumb .badge.running { background:rgba(217,119,6,.92); }
+  .thumb .meta { display:flex; align-items:center; justify-content:space-between; padding:4px 6px; font-size:11px; color:var(--muted); }
+  .empty { color:var(--muted); font-size:13px; text-align:center; padding:26px 0; grid-column:1/-1; }
+  .err { background:#fef2f2; color:#b91c1c; border:1px solid #fecaca; border-radius:8px; padding:7px 10px; font-size:12px; margin-top:8px; display:none; }
+  .hint { color:var(--muted); font-size:12px; }
+  .foot { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .modal { position:fixed; inset:0; background:rgba(15,23,42,.7); display:none; z-index:50; align-items:center; justify-content:center; padding:24px; }
+  .modal.open { display:flex; }
+  .modal img { max-width:94vw; max-height:92vh; border-radius:8px; background:#fff; }
+  @media (max-width:900px) {
+    main { grid-template-columns:1fr; }
+    header { flex-wrap:wrap; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>📄 docscan</h1>
+  <nav class="nav">
+    <a href="/">文档解析</a>
+    <a href="/camera" class="active">摄像头扫描</a>
+  </nav>
+  <span class="sub">摄像头作为扫描仪 · 拍完检查后一键解析为 Markdown / DOCX / LaTeX</span>
+  <div class="grow"></div>
+  <span class="sub" id="authInfo"></span>
+</header>
+<main>
+  <section class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">实时预览</h2>
+      <div class="row">
+        <select id="device" title="摄像头设备"></select>
+        <button class="btn" id="refreshDevices" title="刷新设备列表">↻</button>
+        <button class="btn primary" id="startBtn">开启摄像头</button>
+      </div>
+    </div>
+    <div class="preview">
+      <span id="previewHint">摄像头未开启。点击「开启摄像头」开始取景。</span>
+      <img id="stream" alt="摄像头预览">
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <button class="btn primary" id="captureBtn" disabled title="快捷键 C">拍照 <span class="hint">(C)</span></button>
+      <button class="btn" id="autoBtn" disabled>自动连拍</button>
+      <div class="grow"></div>
+      <span class="hint" id="autoInfo"></span>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="divider"></div>
+    <div class="row">
+      <span class="hint">拍摄后：</span>
+      <div class="field">
+        <label title="开启后每拍一张立即提交一个独立解析任务；关闭则先积累页面，手动点「开始解析」合并为一篇文档">
+          <input type="checkbox" id="autoParse"> 自动解析每页（开关）
+        </label>
+      </div>
+      <div class="field">
+        <span>档位</span>
+        <select id="tier">
+          <option value="standard">standard（质量优先，推荐）</option>
+          <option value="basic">basic（小模型，较快）</option>
+          <option value="flash">flash（原生文本，最快）</option>
+          <option value="advanced">advanced（更高质量）</option>
+        </select>
+      </div>
+      <div class="field">
+        <span>导出</span>
+        <label><input type="checkbox" class="fmt" value="md" checked> Markdown</label>
+        <label><input type="checkbox" class="fmt" value="docx" checked> DOCX</label>
+        <label><input type="checkbox" class="fmt" value="latex" checked> LaTeX</label>
+      </div>
+    </div>
+    <div class="hint" id="modeHint" style="margin-top:6px"></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">待解析页面 <span class="chip" id="pageCount">0</span></h2>
+      <span class="hint">翻页连拍或手动拍照；可旋转/排序/删除</span>
+    </div>
+    <div class="pages" id="pages"><div class="empty">还没有拍摄页面</div></div>
+    <div class="foot">
+      <div class="field"><span>名称</span><input type="text" id="docName" placeholder="默认 scan-时间"></div>
+      <div class="grow"></div>
+      <button class="btn ghost" id="clearBtn" title="清空所有页面">清空</button>
+      <button class="btn primary" id="parseBtn" disabled>开始解析</button>
+    </div>
+  </section>
+</main>
+<div class="modal" id="imgModal" onclick="closeImg()"><img id="imgBig" alt="页面大图"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let camRunning = false, autoEnabled = false, autoParse = false;
+let sessionPages = [], jobStatus = {}, streamOn = false;
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString('zh-CN', {hour12: false}) : ''; }
+async function jget(url) {
+  const r = await fetch(url);
+  if (r.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300));
+  return r.json();
+}
+async function jpost(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  if (r.status === 401) { location.href = '/login'; throw new Error('unauthorized'); }
+  if (!r.ok) throw new Error((await r.text()).slice(0, 300));
+  return r.json();
+}
+function showErr(msg) { const e = $('#err'); e.style.display = msg ? 'block' : 'none'; e.textContent = msg || ''; }
+
+// ---------- devices / start-stop ----------
+async function loadDevices() {
+  try {
+    const ds = await jget('/api/camera/devices');
+    const sel = $('#device');
+    const cur = sel.value;
+    sel.innerHTML = ds.map(d => `<option value="${d.index}">[${d.index}] ${esc(d.name)}</option>`).join('') || '<option value="">未发现摄像头</option>';
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  } catch (e) { showErr('读取设备失败：' + e.message); }
+}
+async function startCamera() {
+  showErr('');
+  $('#startBtn').disabled = true; $('#startBtn').textContent = '启动中…';
+  try {
+    const di = $('#device').value;
+    await jpost('/api/camera/start', {device_index: di === '' ? null : Number(di)});
+    showErr('');
+  } catch (e) { showErr('开启失败：' + e.message); }
+  finally { $('#startBtn').disabled = false; }
+  poll();
+}
+async function stopCamera() {
+  try { await jpost('/api/camera/stop', {}); } catch (e) {}
+  poll();
+}
+$('#startBtn').onclick = () => camRunning ? stopCamera() : startCamera();
+$('#refreshDevices').onclick = loadDevices;
+$('#device').onchange = () => { if (camRunning) startCamera(); };
+
+// ---------- capture / auto ----------
+async function doCapture() {
+  try {
+    await jpost('/api/camera/capture', {});
+    showErr('');
+    await refreshSession();
+  } catch (e) { showErr('拍照失败：' + e.message); }
+}
+$('#captureBtn').onclick = doCapture;
+$('#autoBtn').onclick = async () => {
+  try { await jpost('/api/camera/auto', {enabled: !autoEnabled}); } catch (e) { showErr(e.message); }
+  poll();
+};
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'c' || e.key === 'C') && camRunning && !e.metaKey && !e.ctrlKey && document.activeElement.tagName !== 'INPUT') doCapture();
+});
+
+// ---------- settings ----------
+function collectFormats() { return [...document.querySelectorAll('.fmt:checked')].map(x => x.value); }
+async function saveSettings(extra) {
+  const body = Object.assign({
+    auto_parse: $('#autoParse').checked,
+    tier: $('#tier').value,
+    formats: collectFormats(),
+  }, extra || {});
+  try { await jpost('/api/camera/settings', body); } catch (e) { showErr('保存设置失败：' + e.message); }
+  poll();
+}
+$('#autoParse').onchange = () => saveSettings();
+$('#tier').onchange = () => saveSettings();
+document.querySelectorAll('.fmt').forEach(el => el.onchange = () => {
+  if (!collectFormats().length) { el.checked = true; return; }
+  saveSettings();
+});
+
+// ---------- session pages ----------
+async function refreshSession() {
+  try {
+    sessionPages = await jget('/api/camera/session');
+    renderSession();
+  } catch (e) {}
+}
+function jobBadge(p) {
+  if (!p.job_id) return '';
+  const st = jobStatus[p.job_id] || 'queued';
+  const map = {queued: '排队', running: '解析中', done: '已解析', failed: '失败'};
+  const cls = st === 'done' ? 'done' : st === 'failed' ? 'failed' : st === 'running' ? 'running' : '';
+  return `<span class="badge ${cls}" title="任务：${esc(p.job_name || '')}">${map[st] || st}</span>`;
+}
+function renderSession() {
+  const box = $('#pages');
+  $('#pageCount').textContent = `${sessionPages.filter(p => !p.job_id).length} 待解析 / 共 ${sessionPages.length}`;
+  if (!sessionPages.length) { box.innerHTML = '<div class="empty">还没有拍摄页面</div>'; return; }
+  box.innerHTML = sessionPages.map((p, i) => `
+    <div class="thumb">
+      <span class="num">#${i + 1}</span>
+      ${jobBadge(p)}
+      <img src="/api/camera/session/${p.id}/image?t=${Math.round(p.created * 1000)}" loading="lazy" onclick="showImg('${p.id}')" alt="page">
+      <div class="meta">
+        <span>${p.source === 'auto' ? '自动' : '手动'} · ${fmtTime(p.created)}</span>
+        <span>
+          <button class="iconbtn" onclick="rotatePage('${p.id}')" title="顺时针旋转 90°">↻</button>
+          <button class="iconbtn" onclick="movePage(${i}, -1)" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
+          <button class="iconbtn" onclick="movePage(${i}, 1)" ${i === sessionPages.length - 1 ? 'disabled' : ''} title="下移">↓</button>
+          <button class="iconbtn" onclick="deletePage('${p.id}')" title="删除">✕</button>
+        </span>
+      </div>
+    </div>`).join('');
+  const pending = sessionPages.filter(p => !p.job_id).length;
+  $('#parseBtn').disabled = pending === 0;
+  $('#parseBtn').textContent = pending ? `开始解析（${pending} 页）` : '开始解析';
+}
+window.showImg = (id) => { $('#imgBig').src = `/api/camera/session/${id}/image?t=${Date.now()}`; $('#imgModal').classList.add('open'); };
+window.closeImg = () => $('#imgModal').classList.remove('open');
+window.rotatePage = async (id) => { try { await jpost(`/api/camera/session/${id}/rotate`, {angle: 90}); await refreshSession(); } catch (e) { showErr(e.message); } };
+window.deletePage = async (id) => { try { await fetch('/api/camera/session/' + id, {method: 'DELETE'}); await refreshSession(); } catch (e) {} };
+window.movePage = async (i, d) => {
+  const j = i + d; if (j < 0 || j >= sessionPages.length) return;
+  const ids = sessionPages.map(p => p.id);
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  try { await jpost('/api/camera/session/reorder', {ids}); await refreshSession(); } catch (e) {}
+};
+
+$('#clearBtn').onclick = async () => {
+  if (!confirm('清空所有拍摄页面（包括已提交解析的页面记录）？')) return;
+  try { await jpost('/api/camera/session/clear', {}); await refreshSession(); } catch (e) {}
+};
+$('#parseBtn').onclick = async () => {
+  const fmts = collectFormats();
+  if (!fmts.length) { showErr('请至少选择一种导出格式'); return; }
+  $('#parseBtn').disabled = true;
+  try {
+    const res = await jpost('/api/camera/parse', {
+      name: $('#docName').value.trim(), tier: $('#tier').value, formats: fmts,
+    });
+    $('#docName').value = '';
+    showErr('');
+    await refreshSession();
+    $('#err').style.display = 'none';
+    alert(`已提交任务「${res.name}」（${res.pages} 页），可在「文档解析」页查看进度与结果。`);
+  } catch (e) { showErr('提交解析失败：' + e.message); }
+  poll();
+};
+
+// ---------- poll status ----------
+let streamJobId = null;
+async function poll() {
+  let st;
+  try { st = await jget('/api/camera/status'); } catch (e) { return; }
+  camRunning = st.camera_running;
+  autoEnabled = st.auto_enabled;
+  autoParse = st.auto_parse;
+
+  // stream img
+  const img = $('#stream');
+  if (camRunning) {
+    if (!streamOn) { img.src = '/api/camera/stream?t=' + Date.now(); streamOn = true; }
+    img.classList.add('on'); $('#previewHint').style.display = 'none';
+  } else {
+    streamOn = false; img.classList.remove('on'); img.removeAttribute('src');
+    $('#previewHint').style.display = 'block';
+  }
+  $('#startBtn').textContent = camRunning ? '关闭摄像头' : '开启摄像头';
+  $('#startBtn').classList.toggle('primary', true);
+  $('#captureBtn').disabled = !camRunning;
+  $('#autoBtn').disabled = !camRunning;
+  $('#autoBtn').textContent = '自动连拍：' + (autoEnabled ? '开' : '关闭');
+  $('#autoBtn').classList.toggle('ok', autoEnabled);
+  $('#autoInfo').textContent = camRunning && autoEnabled ? (st.auto_armed ? '搜索页面中…' : '已拍，等待翻页/移走') : '';
+
+  // settings sync (only when not focused)
+  if (document.activeElement !== $('#autoParse')) $('#autoParse').checked = autoParse;
+  if (document.activeElement !== $('#tier')) $('#tier').value = st.tier;
+  if (st.formats && st.formats.length) {
+    document.querySelectorAll('.fmt').forEach(el => { el.checked = st.formats.includes(el.value); });
+  }
+  $('#modeHint').textContent = autoParse
+    ? '自动解析每页：开启。每拍一张会立即提交一个独立解析任务（使用当前档位与导出格式）。'
+    : '自动解析每页：关闭。拍摄会先加入右侧列表，检查/旋转/排序后点「开始解析」合并为一篇文档。';
+
+  // chips
+  const chips = [];
+  chips.push([camRunning ? '摄像头运行中' : '摄像头未开启', camRunning ? 'ok' : 'warn']);
+  const a = st.analysis;
+  if (a) {
+    chips.push([a.doc_present ? '已检测到文档' : '未检测到文档', a.doc_present ? 'ok' : 'warn']);
+    chips.push([`覆盖率 ${Math.round(a.coverage * 100)}%`, a.coverage >= 0.25 ? 'ok' : 'warn']);
+    chips.push([`清晰度 ${Math.round(a.metrics.sharpness)}`, a.metrics.sharpness >= 60 ? 'ok' : 'bad']);
+    chips.push([`亮度 ${Math.round(a.metrics.brightness)}`, (a.metrics.brightness > 45 && a.metrics.brightness < 235) ? 'ok' : 'warn']);
+    chips.push([`过曝 ${(a.metrics.overexposed * 100).toFixed(1)}%`, a.metrics.overexposed <= 0.06 ? 'ok' : 'bad']);
+    chips.push([a.ok ? '可拍摄 ✓' : '不可拍摄：' + a.reasons.join(', '), a.ok ? 'ok' : 'bad']);
+  }
+  $('#chips').innerHTML = chips.map(([t, c]) => `<span class="chip ${c}">${esc(t)}</span>`).join('');
+  if (st.error) showErr(st.error);
+  else if (!camRunning) showErr('');
+
+  // jobs status (for badges) + session
+  try {
+    const jobs = await jget('/api/jobs');
+    jobStatus = {};
+    jobs.forEach(j => jobStatus[j.id] = j.status);
+  } catch (e) {}
+  await refreshSession();
+}
+
+async function loadConfig() {
+  try {
+    const cfg = await jget('/api/config');
+    $('#authInfo').innerHTML = cfg.auth_enabled ? `🔒 已开启令牌保护 · <a href="/logout" style="color:var(--accent)">退出</a>` : '';
+  } catch (e) {}
+}
+
+loadConfig().then(loadDevices).then(poll);
+setInterval(poll, 1200);
+</script>
+</body>
+</html>

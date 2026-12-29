@@ -6,3 +6,4 @@ data/outputs/
 .DS_Store
 bin/
 data/jobs/
+data/camera/
