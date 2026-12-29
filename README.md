@@ -45,7 +45,8 @@ uv pip install --python .venv/bin/python -r pyproject.toml
 # 若 PyPI 较慢：加 --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 
 # 2) 下载 pandoc（arm64 macOS）到 docscan/bin/pandoc（该二进制不入库）
-./scripts/setup_pandoc.sh
+#    注意当前目录应是 docscan/；若在仓库根目录执行：bash docscan/scripts/setup_pandoc.sh
+bash scripts/setup_pandoc.sh
 
 # 3) 模型源建议改为 ModelScope（下载更快；模型不进仓库）
 mkdir -p ~/.mineru && printf 'model:\n  source: modelscope\n' > ~/.mineru/config.yaml
@@ -54,7 +55,7 @@ mkdir -p ~/.mineru && printf 'model:\n  source: modelscope\n' > ~/.mineru/config
 .venv/bin/python scripts/serve.py
 ```
 
-**双击启动（macOS）**：完成上面 1、2 步后，在访达中双击仓库根目录的 **`lensdoc.command`** 即可——会自动启动服务并打开浏览器（若 8766 被占用会自动换端口；首次双击若被系统拦截，右键 → 打开）。关闭终端窗口或按 `Ctrl+C` 停止服务。
+**双击启动（macOS）**：完成上面 1、2 步后，在访达中双击仓库根目录的 **`lensdoc.command`** 即可——会自动启动服务并打开浏览器（若 8766 被占用会自动换端口；首次双击若被系统拦截，右键 → 打开；若提示无权限，先 `chmod +x lensdoc.command`）。若缺少 pandoc，脚本会自动调用 `docscan/scripts/setup_pandoc.sh`（脚本缺失时内联下载）。关闭终端窗口或按 `Ctrl+C` 停止服务。
 
 首次解析会自动下载所需模型到 `~/.mineru/models`（约 1.5GB，见「模型与档位」）。
 DOCX 模板（`templates/docx/*.docx`）是生成物，首次导出时自动用 pandoc 生成，无需手工准备。

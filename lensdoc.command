@@ -29,13 +29,34 @@ if [ ! -x "$PY" ]; then
   pause_on_error; exit 1
 fi
 
-# 缺少 pandoc 时自动下载（首次会联网约 36MB）
-if [ ! -x "$APP_DIR/bin/pandoc" ] && ! command -v pandoc >/dev/null 2>&1; then
+# 缺少 pandoc 时自动下载（首次会联网约 36–100MB；不依赖脚本可执行位，zip 下载丢权限也能用）
+PANDOC_BUNDLED="$APP_DIR/bin/pandoc"
+if [ ! -x "$PANDOC_BUNDLED" ] && ! command -v pandoc >/dev/null 2>&1; then
   echo "未找到 pandoc，正在下载到 docscan/bin/pandoc …"
-  if [ -x "$APP_DIR/scripts/setup_pandoc.sh" ]; then
-    bash "$APP_DIR/scripts/setup_pandoc.sh" || { echo "❌ pandoc 下载失败，请检查网络后重试"; pause_on_error; exit 1; }
+  SETUP_SCRIPT="$APP_DIR/scripts/setup_pandoc.sh"
+  if [ -f "$SETUP_SCRIPT" ]; then
+    bash "$SETUP_SCRIPT" || { echo "❌ pandoc 下载失败，请检查网络后重试"; pause_on_error; exit 1; }
   else
-    echo "❌ 缺少 scripts/setup_pandoc.sh"; pause_on_error; exit 1
+    # 极端情况：脚本缺失，直接内联下载 arm64 macOS pandoc
+    PANDOC_VER="3.6.4"
+    TMPD="$(mktemp -d)"
+    OK=0
+    for URL in \
+      "https://github.com/jgm/pandoc/releases/download/${PANDOC_VER}/pandoc-${PANDOC_VER}-arm64-macOS.zip" \
+      "https://gh-proxy.com/https://github.com/jgm/pandoc/releases/download/${PANDOC_VER}/pandoc-${PANDOC_VER}-arm64-macOS.zip"; do
+      echo "  尝试下载：$URL"
+      if curl -fL --max-time 180 -o "$TMPD/pandoc.zip" "$URL"; then OK=1; break; fi
+    done
+    if [ "$OK" = "1" ] && unzip -oq "$TMPD/pandoc.zip" -d "$TMPD" 2>/dev/null; then
+      mkdir -p "$APP_DIR/bin"
+      cp "$TMPD"/pandoc-*/bin/pandoc "$PANDOC_BUNDLED" && chmod +x "$PANDOC_BUNDLED"
+      echo "✓ pandoc 已安装：$PANDOC_BUNDLED"
+    else
+      echo "❌ 自动下载 pandoc 失败（缺少 $SETUP_SCRIPT，且网络下载失败）"
+      echo "   请检查网络，或手动下载 pandoc 放到：$PANDOC_BUNDLED"
+      rm -rf "$TMPD"; pause_on_error; exit 1
+    fi
+    rm -rf "$TMPD"
   fi
 fi
 
