@@ -1,6 +1,6 @@
-# docscan（lansdoc 主程序）
+# docscan（lensdoc 主程序）
 
-lansdoc 的文档解析与摄像头扫描主程序。本地文档解析工具：**PDF / 多张图片 → Markdown / DOCX / LaTeX**（保留版面、表格、公式、插图）。
+lensdoc 的文档解析与摄像头扫描主程序。本地文档解析工具：**PDF / 多张图片 → Markdown / DOCX / LaTeX**（保留版面、表格、公式、插图）。
 解析核心使用 [MinerU 4.x](https://github.com/opendatalab/MinerU)，导出由 pandoc 完成。
 
 ## 准备（一次性）
